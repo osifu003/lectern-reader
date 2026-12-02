@@ -103,6 +103,13 @@ dialog.sheet::backdrop { background: var(--shade); }
 .ocr p { margin: 0; }
 .ocr .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ocr input[type="number"] { width: 5.5em; border: 1px solid var(--line); background: var(--page); border-radius: 8px; padding: 6px 8px; }
+.dupes { border: 1px solid var(--danger); border-radius: 12px; padding: 14px; display: grid; gap: 10px; background: var(--page); margin-top: 10px; }
+.dupes p { margin: 0; }
+.dupes summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.dupes ul { margin: 8px 0 0; padding-left: 18px; max-height: 40vh; overflow: auto; font-size: 13px; display: grid; gap: 6px; }
+.dupes li small { display: block; color: var(--muted); }
+.dupes .btn.danger { background: var(--danger); border-color: var(--danger); color: var(--page); font-weight: 600; }
+#dupeStatus:empty { display: none; }
 .status { font-size: 13px; color: var(--muted); min-height: 1.3em; }
 .status.err { color: var(--danger); }
 /* library: one row per book; a book folder opens to its contents, numbered like the front of a book */

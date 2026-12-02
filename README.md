@@ -88,6 +88,12 @@ Edit on any book: rename it, change a chapter's number or title, move chapters u
 book (or a new one, or on its own), add a chapter from the library, remove one, or take a folder apart (its chapters
 stay in the library). "New book folder" starts an empty one.
 
+"Remove duplicates" finds chapters that were added more than once (the same chapter number and title in one book, or
+exactly the same text anywhere) and lists them, chapter by chapter, before anything is removed. The copy added most
+recently stays; if an older copy holds a more recent reading place, that place moves to the copy that stays, and a
+number, title or order set by hand on the old copy carries over. Removals reach other devices through sync like any
+other removal. Books on their own that only share a name are left alone.
+
 The arrangement is kept apart from the books (`lectern.lib` in the browser, `library.json` in Drive sync), so
 reorganizing never re-uploads a book. Nothing is written until you change something: every device works out the same
 folders from the same books, and a change made by hand wins on every device (newest change per folder and per chapter).

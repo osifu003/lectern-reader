@@ -94,7 +94,17 @@
         <button class="btn" id="exportBtn" type="button">Save a backup file</button>
         <button class="btn" id="importBtn" type="button">Restore from backup</button>
         <input type="file" id="backupIn" accept=".json,application/json" hidden>
+        <button class="btn" id="dupeBtn" type="button">Remove duplicates</button>
       </div>
+      <div class="dupes" id="dupeBox" hidden>
+        <p id="dupeMsg"></p>
+        <details id="dupeDetails"><summary>Which copy stays, chapter by chapter</summary><ul id="dupeList"></ul></details>
+        <div class="row2">
+          <button class="btn danger" id="dupeGo" type="button">Remove</button>
+          <button class="btn" id="dupeNo" type="button">Cancel</button>
+        </div>
+      </div>
+      <p class="status" id="dupeStatus" role="status"></p>
       <div class="libsync" id="libSync" hidden><span id="libSyncMsg" role="status"></span><button class="btn" id="libSyncBtn" type="button">Sync now</button></div>
       <p class="status" id="libNote">Books live in this browser. A backup file moves your library and reading positions to another device.</p>
       <ul class="books" id="books"></ul>
