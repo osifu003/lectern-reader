@@ -178,6 +178,12 @@ are written once a key is saved; a lost connection or a busy Google pauses the q
 
 A typical 8 to 10 page paper is cut into about 5 or 6 requests of about 1,400 words each.
 
+### Looking up evidence
+
+The OpenEvidence button at the top, and the link under "Add a book" in the Library, open OpenEvidence
+(https://www.openevidence.com/) in a new tab. When it points you to a paper, download its PDF and drop it on Lectern (or
+use Choose a file): it joins the article library, is filed in its domain, and gets its plain-language version, as above.
+
 ## Word highlight
 
 Google's voices send audio only, with no word positions, so the word highlight is timed from the audio itself

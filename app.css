@@ -241,3 +241,7 @@ a { color: var(--accent); }
 .toc .plain-row .tt { font-style: italic; }
 .toc .toc-empty.plain-row { font-size: 12.5px; }
 .plain-acts .art-note { flex: 1 1 100%; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+/* the OpenEvidence link: a button-styled link in the top bar, a plain link in the library */
+a.btn { text-decoration: none; color: inherit; display: inline-block; }
+.evidence-note { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+.evidence-note a { color: var(--accent); font-weight: 600; }

@@ -18,6 +18,7 @@
     <span class="brand">Lectern</span>
     <span class="title" id="bookTitle"></span>
     <select id="chapterSel" aria-label="Chapter"></select>
+    <a class="btn" id="evidenceLink" href="https://www.openevidence.com/" target="_blank" rel="noopener noreferrer" title="Look up evidence and papers on OpenEvidence, in a new tab">OpenEvidence</a>
     <button class="btn" id="displayBtn" type="button">Settings</button>
     <button class="btn primary" id="libraryBtn" type="button">Library</button>
   </header>
@@ -69,6 +70,7 @@
         <small>EPUB, PDF, Word (.docx), text, Markdown or HTML. Scanned PDFs and photos of pages (JPEG or PNG, several at once) are read by Google once your key is saved. You can also drop files anywhere on the page: journal articles and other papers are filed into a domain folder by subject. Books stay on this device unless you turn on sync in Settings.</small>
         <input type="file" id="fileIn" multiple accept=".epub,.pdf,.docx,.txt,.md,.markdown,.html,.htm,text/plain,application/pdf,application/epub+zip,image/jpeg,image/png,image/webp" hidden>
       </div>
+      <p class="evidence-note"><a href="https://www.openevidence.com/" target="_blank" rel="noopener noreferrer">Look up evidence on OpenEvidence</a>. When it points you to a paper, download the PDF and drop it here: it is filed in its domain, and a plain-language copy is written beside the original.</p>
       <p class="status" id="status" role="status"></p>
       <div class="filed" id="filedBox" hidden></div>
       <div class="ocr" id="ocrBox" hidden>
