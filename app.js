@@ -840,6 +840,62 @@
     editing = id; openShelves.add(id); saveOpen(); saveLib(); renderBooks();
   }
 
+  /* ---------- duplicate chapters: the same chapter added more than once ---------- */
+  const copies = n => n === 1 ? '1 extra copy' : `${n} extra copies`;
+  const addedOn = b => { const t = b.added || b.updated; return t ? new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'an unknown date'; };
+  const dupeKey = r => r.groups.map(g => g.keep.b.id + ':' + g.drop.map(x => x.b.id).join(',')).join(';');
+  let dupeShown = '';
+  function dupeSay(msg) { $('dupeStatus').textContent = msg; }
+  async function findDupes() {
+    await booksReady;
+    const r = Shelf.duplicates(userBooks(), lib, positions, S.bare);
+    dupeSay('');
+    if (!r.count) { $('dupeBox').hidden = true; dupeShown = ''; dupeSay('No duplicates found. Each chapter is in your library once.'); return; }
+    const per = new Map();
+    for (const g of r.groups) per.set(g.shelf.title, (per.get(g.shelf.title) || 0) + g.drop.length);
+    const where = [...per].map(([t, n]) => `${t} (${n})`).join(', ');
+    $('dupeMsg').textContent = `Found ${copies(r.count)} of ${plural(r.groups.length, 'chapter')}: ${where}. The copy you added most recently stays. If you were reading an older copy, your place moves to the one that stays.`
+      + (gdrive ? ' They are removed from your other devices too when they sync.' : '') + ' This can’t be undone.';
+    const ul = $('dupeList'); ul.textContent = '';
+    for (const g of r.groups) {
+      const li = mk('li', '', (g.shelf.single ? '' : g.shelf.title + ' · ') + (g.n != null ? g.n + ' ' : '') + g.label);
+      li.appendChild(mk('small', '', `Keeping the copy added ${addedOn(g.keep.b)}. Removing ${g.drop.length === 1 ? 'the copy' : g.drop.length + ' copies'} added ${g.drop.map(x => addedOn(x.b)).join(', ')}.` + (g.pos ? ' Your place moves over.' : '')));
+      ul.appendChild(li);
+    }
+    $('dupeGo').textContent = `Remove ${copies(r.count)}`;
+    dupeShown = dupeKey(r);
+    $('dupeBox').hidden = false;
+  }
+  async function removeDupes() {
+    const r = Shelf.duplicates(userBooks(), lib, positions, S.bare);
+    if (!r.count || dupeKey(r) !== dupeShown) { await findDupes(); if (r.count) dupeSay('Your library changed, so the list was updated. Check it and press Remove again.'); return; }
+    const t = Date.now(), gone = new Map(); // removed copy → the copy that stays
+    const folders = new Set();
+    for (const g of r.groups) for (const x of [g.keep, ...g.drop]) if (!x.shelf.single) folders.add(x.shelf.id);
+    for (const id of folders) materialize(id, t); // the rest of each book stays exactly as it is
+    const tombs = readTombs();
+    for (const g of r.groups) {
+      const k = g.keep.b.id;
+      for (const x of g.drop) {
+        const de = lib.items[x.b.id];
+        if (de) { // a number, title or place set by hand on the old copy carries over; so does its folder if the kept copy has none
+          if (!lib.items[k]) lib.items[k] = Object.assign({}, de, { t });
+          else { const ke = lib.items[k]; let ch = false; for (const f of ['n', 'title', 'o']) if (!(f in ke) && f in de) { ke[f] = de[f]; ch = true; } if (ch) ke.t = t; }
+        }
+        delete positions[x.b.id]; delete lib.items[x.b.id];
+        if (gdrive) tombs[x.b.id] = t;
+        gone.set(x.b.id, k);
+      }
+      if (g.pos) positions[k] = Object.assign({}, g.pos, { t });
+    }
+    books = books.filter(b => !gone.has(b.id));
+    ls.set('lectern.pos', positions); ls.set('lectern.tomb', tombs); saveLib();
+    await idb('readwrite', st => { let rq; for (const id of gone.keys()) rq = st.delete(id); return rq; });
+    $('dupeBox').hidden = true; dupeShown = '';
+    if (gone.has(book.id)) openBook(gone.get(book.id)); else { header(); renderBooks(); }
+    dupeSay(`Removed ${copies(gone.size)}. One copy of each chapter is left.` + (gdrive ? ' Your other devices drop them on their next sync.' : ''));
+  }
+
   /* ---------- backup ---------- */
   function exportBackup() {
     const data = { lectern: 1, saved: new Date().toISOString(), positions, lib, books: books.filter(b => !b.sample).map(b => { const c = Object.assign({}, b); delete c.synced; return c; }) };
@@ -1914,6 +1970,9 @@
   setInterval(() => { if (gdrive && tokenOk() && document.visibilityState === 'visible') sync(); else if (gdrive) renderSync(); }, 180000);
   $('exportBtn').onclick = exportBackup;
   $('newShelfBtn').onclick = newShelf;
+  $('dupeBtn').onclick = findDupes;
+  $('dupeGo').onclick = removeDupes;
+  $('dupeNo').onclick = () => { $('dupeBox').hidden = true; dupeShown = ''; };
   $('importBtn').onclick = () => $('backupIn').click();
   $('backupIn').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importBackup(f); };
 

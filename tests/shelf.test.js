@@ -160,3 +160,60 @@ test('sync: library.json travels with the books, and a version without folders i
   assert.deepStrictEqual(B.libv.folders.f1.title, 'Handbook');
   assert.strictEqual(Sh.view(B.books(), B.libv).where.get('b1').shelf.title, 'Handbook');
 });
+
+// Duplicates: the same chapter files added twice.
+const vol = (id, n, title, added, text) => ({ id, title: `Practice of IR - Chapter ${n} - ${title}`, added, chapters: [{ title, paras: [text || `${title} text ${id}`] }, { title: 'Part 2', paras: ['More.'] }] });
+
+test('chapter files added twice: the newest copy of each stays, the older ones are listed for removal', () => {
+  const books = [vol('a1', 1, 'TIPS', 1), vol('a2', 2, 'BRTO', 2), vol('a3', 3, 'Budd-Chiari', 3),
+    vol('b1', 1, 'TIPS', 10), vol('b2', 2, 'BRTO', 11), bk('m', 'Moby Dick')];
+  const r = Sh.duplicates(books, lib0(), {});
+  assert.strictEqual(r.count, 2);
+  assert.deepStrictEqual(r.groups.map(g => [g.keep.b.id, g.drop.map(x => x.b.id), g.n, g.label, g.shelf.title]),
+    [['b1', ['a1'], 1, 'TIPS', 'Practice of IR'], ['b2', ['a2'], 2, 'BRTO', 'Practice of IR']]);
+  assert.deepStrictEqual(Sh.duplicates([books[0], books[1], books[5]], lib0(), {}).count, 0); // nothing doubled
+});
+
+test('three copies of a chapter leave one', () => {
+  const r = Sh.duplicates([vol('a', 4, 'Portal', 1), vol('b', 4, 'Portal', 5), vol('c', 4, 'Portal', 3), vol('d', 5, 'GI bleeding', 2)], lib0(), {});
+  assert.strictEqual(r.count, 2);
+  assert.strictEqual(r.groups[0].keep.b.id, 'b');
+  assert.deepStrictEqual(r.groups[0].drop.map(x => x.b.id).sort(), ['a', 'c']);
+});
+
+test('a reading place on an older copy moves to the copy that stays, unless the kept copy was read more recently', () => {
+  const books = [vol('a1', 1, 'TIPS', 1), vol('b1', 1, 'TIPS', 10)];
+  let r = Sh.duplicates(books, lib0(), { a1: { c: 1, s: 40, t: 500 } });
+  assert.deepStrictEqual(r.groups[0].pos, { c: 1, s: 40, t: 500 });
+  r = Sh.duplicates(books, lib0(), { a1: { c: 1, s: 40, t: 500 }, b1: { c: 0, s: 3, t: 900 } });
+  assert.strictEqual(r.groups[0].pos, null);
+  const short = Object.assign(vol('b1', 1, 'TIPS', 10), { chapters: [{ title: 'TIPS', paras: ['Only one part now.'] }] });
+  r = Sh.duplicates([books[0], short], lib0(), { a1: { c: 1, s: 40, t: 500 } });
+  assert.strictEqual(r.groups[0].pos.c, 0); // the place stays inside the kept copy
+});
+
+test('different chapters are never taken for copies', () => {
+  const r = Sh.duplicates([
+    vol('a', 1, 'TIPS', 1), vol('b', 2, 'TIPS', 2), // same title, different chapter number
+    bk('c', 'Kandarpa Ch 1 TIPS', { chapters: [{ title: 'x', paras: ['Kandarpa text'] }] }), // same title, another book
+    bk('d', 'Notes', { chapters: [{ title: 'x', paras: ['one'] }] }), bk('e', 'Notes', { added: 9, chapters: [{ title: 'x', paras: ['two'] }] }), // same name, other text
+  ], lib0(), {});
+  assert.strictEqual(r.count, 0);
+});
+
+test('the same text anywhere in the library is a copy, whatever its name', () => {
+  const same = [{ title: 'Ch', paras: ['Identical words.'] }];
+  const r = Sh.duplicates([bk('a', 'Article', { added: 1, chapters: same }), bk('b', 'Article (1)', { added: 2, chapters: same }), bk('c', 'Renamed copy', { added: 3, chapters: same })], lib0(), {});
+  assert.strictEqual(r.count, 2);
+  assert.strictEqual(r.groups[0].keep.b.id, 'c');
+});
+
+test('copies in a folder put together by hand are found by the titles shown there', () => {
+  const books = [bk('a', 'scan1', { added: 1, chapters: [{ title: 'p', paras: ['old scan'] }] }), bk('b', 'scan2', { added: 2, chapters: [{ title: 'p', paras: ['new scan'] }] })];
+  const lib = { folders: { f1: { title: 'My notes', t: 1 } }, items: { a: { f: 'f1', n: 3, title: 'Renal', t: 1 }, b: { f: 'f1', n: 3, title: 'renal', t: 1 } } };
+  const r = Sh.duplicates(books, lib, {});
+  assert.strictEqual(r.count, 1);
+  assert.strictEqual(r.groups[0].keep.b.id, 'b');
+  lib.items.b.f = ''; // moved out on its own: not the same place any more
+  assert.strictEqual(Sh.duplicates(books, lib, {}).count, 0);
+});

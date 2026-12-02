@@ -225,6 +225,51 @@
     return null;
   }
 
-  const api = { parseName, detect, view, placeBatch, commonName, tidy, niceCase, norm, autoId, bookFromSubject };
+  // Copies of the same chapter, such as a book's chapter files added twice. Two items are copies when they sit in the
+  // same book folder with the same chapter number and title, or when their text is exactly the same anywhere in the
+  // library. The newest copy (added last) stays; when an older copy holds a more recent reading place, that place moves
+  // to the copy that stays. Books on their own with only the same name are left alone, since their text differs.
+  // Returns { groups: [{ keep, drop: [...], shelf, label, n, pos }], count } with keep and drop as view() entries
+  // ({ b, n, label, explicit }), pos the place for the kept copy (or null to leave its own), count the copies to remove.
+  function textKey(b) {
+    const s = JSON.stringify((b.chapters || []).map(c => [c.title || '', c.paras || []]));
+    return s.length + ':' + hash(s);
+  }
+  function duplicates(items, lib, positions, bare) {
+    positions = positions || {};
+    const v = view(items, lib, bare);
+    const parent = new Map(items.map(b => [b.id, b.id]));
+    const find = id => { while (parent.get(id) !== id) { parent.set(id, parent.get(parent.get(id))); id = parent.get(id); } return id; };
+    const join = (a, b) => { a = find(a); b = find(b); if (a !== b) parent.set(b, a); };
+    const firstBy = new Map();
+    const same = (key, id) => { if (firstBy.has(key)) join(firstBy.get(key), id); else firstBy.set(key, id); };
+    for (const s of v.shelves) {
+      if (s.single) continue;
+      for (const x of s.items) { const t = norm(x.label); if (t) same('c\u0001' + s.id + '\u0001' + (x.n == null ? '' : x.n) + '\u0001' + t, x.b.id); }
+    }
+    for (const b of items) if ((b.chapters || []).length) same('t\u0001' + textKey(b), b.id);
+    const sets = new Map();
+    for (const b of items) { const r = find(b.id); if (!sets.has(r)) sets.set(r, []); sets.get(r).push(b.id); }
+    const when = b => b.added || b.updated || 0;
+    const groups = [];
+    for (const ids of sets.values()) {
+      if (ids.length < 2) continue;
+      const es = ids.map(id => { const w = v.where.get(id); return Object.assign({ shelf: w.shelf }, w.shelf.items[w.idx]); });
+      es.sort((a, b) => when(b.b) - when(a.b) || (positions[b.b.id] ? 1 : 0) - (positions[a.b.id] ? 1 : 0) || (a.b.id < b.b.id ? -1 : 1));
+      const keep = es[0], drop = es.slice(1);
+      let best = positions[keep.b.id] || null, pos = null;
+      for (const x of drop) {
+        const p = positions[x.b.id];
+        if (p && (!best || (p.t || 0) > (best.t || 0))) { best = p; pos = p; }
+      }
+      if (pos) pos = Object.assign({}, pos, { c: Math.min(Math.max(0, pos.c || 0), Math.max(0, (keep.b.chapters || []).length - 1)) });
+      groups.push({ keep, drop, shelf: keep.shelf, label: keep.label, n: keep.n, pos });
+    }
+    const at = new Map(v.shelves.map((s, i) => [s.id, i]));
+    groups.sort((a, b) => at.get(a.shelf.id) - at.get(b.shelf.id) || v.where.get(a.keep.b.id).idx - v.where.get(b.keep.b.id).idx);
+    return { groups, count: groups.reduce((n, g) => n + g.drop.length, 0) };
+  }
+
+  const api = { parseName, detect, view, placeBatch, commonName, tidy, niceCase, norm, autoId, bookFromSubject, duplicates };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.LecternShelf = api;
 })(typeof self !== 'undefined' ? self : this);
