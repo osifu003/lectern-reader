@@ -127,6 +127,40 @@ A domain chosen by hand or by Gemini is kept apart from the books (`lectern.doma
 Drive sync); the newest choice per item wins on every device, and removing a book removes its choice. Older app
 versions leave `domains.json` alone. Backup files include domain choices.
 
+## Journal article library (shared with the Ashclare Anatomy Atlas)
+
+Journal articles live in one library that Lectern and the Ashclare Anatomy Atlas both read and write. Both apps sign in
+with the same Google client, so they share the same hidden Drive app data folder, and the library is two kinds of file
+there:
+
+- `ir-articles.json`: `{ "format": "ir-articles", "v": 1, "items": { "<id>": Article } }`
+- `ir-article-<id>.pdf`: the article's PDF, when one has been added (Drive appProperties `article=<id>`,
+  `kind=article-pdf`).
+
+An Article holds: `id`, `t` (ms, when its details last changed), `gone` (true once removed), `title`, `authors`,
+`journal`, `year`, `pmid`, `doi`, `url`, `abstract`, `design`, `n`, `followUp`, `outcome`, `takeaway`, `tags`, `by`,
+`verifiedAt`, `added`, `from` (`lectern` or `atlas`), `domain` + `dt` (one of Lectern's ten domains, and when it was set),
+`slot` + `st` (the atlas's procedure slot, and when it was set; empty means the atlas should sort it), and `pdf`
+(`{ file, name, size, type }`) + `pt`.
+
+How the two copies merge (`articles.js`): the details, the domain, the slot and the PDF each keep their own newest change,
+so a move in one app never undoes an edit in the other. A removal wins only over older changes and is kept for good, so
+a removed article does not come back by itself. Each app writes its own field (Lectern the domain, the atlas the slot)
+and fills the other one only while it is empty. Ids from the atlas are `seed-…` and `p-…`; ids made in Lectern start
+with `a`.
+
+What Lectern does:
+
+- The atlas's 44 built-in papers (`atlas-seed.js`) are in the library from the start, each in its domain.
+- Papers saved in the atlas, and atlas removals, are read once from the atlas's own `ashclare-atlas-state.json`.
+  Lectern never writes that file.
+- A PDF dropped on its own that carries a DOI or PMID joins the library: its details are looked up on Europe PMC, its
+  PDF goes to Drive, and the atlas sees it next time it syncs. Edit on any PDF has "Add to article library" or
+  "Not a journal article" to correct the guess.
+- An article with no PDF yet is shown as a readable summary (study, result, why it matters, abstract). When a PDF for it
+  reaches Drive from either app, Lectern swaps the summary for the full text.
+- Removing an article in either app removes it, and its PDF, in both.
+
 ## Word highlight
 
 Google's voices send audio only, with no word positions, so the word highlight is timed from the audio itself
