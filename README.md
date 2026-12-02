@@ -99,6 +99,34 @@ reorganizing never re-uploads a book. Nothing is written until you change someth
 folders from the same books, and a change made by hand wins on every device (newest change per folder and per chapter).
 App versions from before folders ignore `library.json` and keep the plain list. Backup files include the folders.
 
+## Domain folders
+
+The Library has two views, switched at the top: Books (the folders above) and Domains. Domains files everything by
+subject into ten folders: Liver and portal system; Liver and tumor therapy; GI and mesenteric; Biliary and enteral;
+Genitourinary and pelvic; Chest and pulmonary; Aorta and arteries; Veins and access; Drainage and biopsy; Foundations.
+A last folder, Not sorted, holds what fits none of them. Inside a domain, book chapters come first, grouped by book and
+in chapter order, then articles and other files. Book folders keep working as before; domains are another way to browse
+the same library.
+
+Drop files anywhere on the page and each is filed to its best domain; a note shows where each one went, with a menu to
+move it in one tap. Drop files on a domain folder itself to put them all there. Every item in the Domains view has the
+same Move menu.
+
+How a file finds its domain (`domains.js`):
+
+- Chapters of the IR book series (by volume name and chapter number, even in a renamed folder) follow a table made for
+  the series.
+- Everything else is scored by words that belong to each domain: the file name counts most, then the PDF's own title,
+  subject and keywords, then the opening pages. Capital terms such as TIPS or PE count only in capitals. Nothing is
+  written for these; every device works out the same answer from the same file.
+- When the words are not clear enough and a Google key is set, Gemini (the cheapest model already in use for scanned
+  pages) is asked to pick the domain, at most 25 files per drop. "Sort the … left with Google" does the same for whatever
+  is left in Not sorted. Without a key, unclear files go to Not sorted.
+
+A domain chosen by hand or by Gemini is kept apart from the books (`lectern.domains` in the browser, `domains.json` in
+Drive sync); the newest choice per item wins on every device, and removing a book removes its choice. Older app
+versions leave `domains.json` alone. Backup files include domain choices.
+
 ## Word highlight
 
 Google's voices send audio only, with no word positions, so the word highlight is timed from the audio itself
@@ -136,6 +164,7 @@ Tests: `node --test tests/*.test.js`
 - `sync.js`: Google Drive sync (merge rules and a small Drive client); `tests/` covers it.
 - `skip.js`: Skip text (what is left out of narration, and sentence splitting); `tests/skip.test.js` covers it.
 - `shelf.js`: book folders (which book a chapter belongs to, its number, the order); `tests/shelf.test.js` covers it.
+- `domains.js`: domain folders (the ten domains, the series table, sorting by words, the Domains view); `tests/domains.test.js` covers it.
 - `sw.js`, `manifest.webmanifest`, `icons/`: offline support and installation.
 - `vendor/`: pdf.js 3.11.174 and JSZip 3.10.1, used to open PDF, EPUB and Word files.
 

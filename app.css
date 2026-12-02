@@ -158,6 +158,34 @@ dialog.sheet::backdrop { background: var(--shade); }
 .icon-btn { min-width: 36px; }
 .btn:disabled { opacity: .4; cursor: default; }
 .edit-foot { border-top: 1px solid var(--line); padding-top: 10px; }
+.books-head .btn[hidden] { display: none; }
+/* Books | Domains switch */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; padding: 2px; background: var(--page); }
+.seg-b { border: 0; background: none; padding: 5px 12px; border-radius: 7px; font: inherit; font-size: 13.5px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.seg-b[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
+.dom-note { margin: 0 0 10px; }
+/* domain folders: each organ system has its own colour, so a domain is found at a glance */
+.domain { --dc: var(--accent); }
+.dom-portal { --dc: #B5651D; } .dom-tumor { --dc: #9B3D8F; } .dom-gi { --dc: #C0392B; } .dom-biliary { --dc: #8A8A12; } .dom-gu { --dc: #2E6FB5; }
+.dom-chest { --dc: #1F8F9A; } .dom-arterial { --dc: #B8323F; } .dom-venous { --dc: #4153B5; } .dom-drainage { --dc: #5E8A2E; } .dom-foundations { --dc: #6B6B6B; } .dom-none { --dc: var(--muted); }
+.domain .shelf-ico { color: color-mix(in srgb, var(--dc) 78%, var(--fg)); background: color-mix(in srgb, var(--dc) 15%, var(--page)); }
+.domain.drop-on { border-color: var(--dc); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dc) 45%, transparent); }
+.dom-toc li { display: flex; align-items: center; gap: 4px; }
+.dom-toc .toc-row { flex: 1; min-width: 0; }
+.dom-toc .toc-group { display: block; padding: 10px 6px 2px; font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: color-mix(in srgb, var(--dc) 70%, var(--muted)); }
+.dom-toc .toc-group:first-child { padding-top: 4px; }
+.dom-toc li.just .tt { font-weight: 600; }
+.dom-toc li.just .toc-row { background: color-mix(in srgb, var(--dc) 12%, transparent); }
+select.dom-move { flex: none; width: 5.6em; padding: 4px 6px; font-size: 12.5px; color: var(--muted); }
+select.dom-move.pick { width: auto; max-width: 55%; color: var(--fg); }
+/* after adding: each new file with its domain, one tap to move */
+.filed { border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; background: var(--page); display: grid; gap: 8px; }
+.filed[hidden] { display: none; }
+.filed p { margin: 0; font-size: 13.5px; }
+.filed-more { color: var(--muted); }
+.filed-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.filed-list li { display: flex; align-items: center; gap: 8px; }
+.filed-list .ft { flex: 1; min-width: 0; font-family: var(--book); font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reader .subhead { font-family: var(--ui); font-size: 13.5px; color: var(--muted); margin: -.6em 0 1.4em; }
 .field { display: grid; gap: 6px; }
 .field .row { display: flex; align-items: center; gap: 10px; }

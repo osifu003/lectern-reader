@@ -6,6 +6,7 @@
   const STATE = 'state.json';
   const PREFS = 'prefs.json';
   const LIB = 'library.json'; // book folders and chapter order (shelf.js); older app versions never read or write it
+  const DOMS = 'domains.json'; // which domain folder a file was moved to (domains.js); kept apart so older versions never drop it
   // Voice and reading settings that follow the reader to every device (skip: the Skip text choices); display settings stay per device.
   const PREF_KEYS = ['gkey', 'gengine', 'glang', 'gstyle', 'voiceURI', 'rate', 'skip'];
   const TOMB_DAYS = 180;
@@ -169,8 +170,9 @@
 
   // One full pass: list Drive, merge positions and deletions, move books both ways.
   // store: { books(), positions(), tombs(), putBook(b), dropBook(id), markSynced(id, v), setPositions(p, tombs), clearTombs(ids),
-  //         prefs() -> { values: {k: {v, t}}, skip: [k] }, setPrefs({k: {v, t}}), lib() -> { folders, items }, setLib(lib) }
-  //         (prefs, setPrefs, lib and setLib optional)
+  //         prefs() -> { values: {k: {v, t}}, skip: [k] }, setPrefs({k: {v, t}}), lib() -> { folders, items }, setLib(lib),
+  //         domains() -> { items }, setDomains({ items }) }
+  //         (prefs, setPrefs, lib, setLib, domains and setDomains optional)
   async function runSync(drive, store, now) {
     const files = await drive.list();
     const stateFile = files.find(f => f.name === STATE);
@@ -224,9 +226,18 @@
       result.lib = m.localChanged;
       if (m.localChanged) await store.setLib(m.lib);
     }
+
+    if (store.domains) { // domain folders chosen by hand (or by Google), entry by entry like the book folders
+      const df = files.find(f => f.name === DOMS);
+      const remote = df ? await drive.read(df.id).catch(e => { if (e.code === 'missing') return {}; throw e; }) : {};
+      const m = mergeLib({ items: store.domains().items || {} }, { items: (remote && remote.domains && remote.domains.items) || {} }, merged.tombs, now);
+      if (m.remoteChanged || !df) await drive.write(df ? df.id : '', DOMS, { lectern: 1, domains: { items: m.lib.items } }, { kind: 'domains' });
+      result.domains = m.localChanged;
+      if (m.localChanged) await store.setDomains({ items: m.lib.items });
+    }
     return result;
   }
 
-  const api = { mergeState, mergePrefs, mergeLib, planSync, createDrive, runSync, bookVersion, STATE, PREFS, LIB, PREF_KEYS };
+  const api = { mergeState, mergePrefs, mergeLib, planSync, createDrive, runSync, bookVersion, STATE, PREFS, LIB, DOMS, PREF_KEYS };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.LecternSync = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -5,6 +5,7 @@
   const WPM = 175;
   const S = window.LecternSkip; // skip.js: what is left out of narration
   const Shelf = window.LecternShelf; // shelf.js: book folders and chapter order
+  const Dom = window.LecternDomains; // domains.js: domain folders by organ system
 
   /* ---------- sample (public domain: Lewis Carroll, 1865) ---------- */
   const SAMPLE = {
@@ -69,6 +70,9 @@
   let positions = ls.get('lectern.pos', {});
   let lib = readLib(); // book folders and chapter placement (shelf.js); synced as library.json
   const openShelves = new Set(ls.get('lectern.shelfOpen', [])); let editing = '';
+  let dom = readDom(); // which domain folder a file was moved to (domains.js); synced as domains.json
+  const openDomains = new Set(ls.get('lectern.domOpen', [])); let justFiled = new Set(), sorting = false;
+  let libMode = ls.get('lectern.libView', 'books') === 'domains' ? 'domains' : 'books';
   let books = [SAMPLE];
   let book = SAMPLE, ci = 0, si = 0;
   let sents = [], suffix = [];
@@ -168,6 +172,92 @@
     const next = Object.assign({}, cur, patch, { t: Date.now() });
     for (const k in next) if (next[k] === undefined) delete next[k];
     lib.items[id] = next;
+  }
+
+  /* ---------- domain folders: the library by organ system, across the book folders ---------- */
+  function readDom() { const v = ls.get('lectern.domains', null); return { items: (v && v.items) || {} }; }
+  function saveDom() { ls.set('lectern.domains', dom); syncSoon(); }
+  const saveDomOpen = () => ls.set('lectern.domOpen', [...openDomains]);
+  const autoCache = new Map();
+  function autoOf(x, sh) { // where a file goes when nobody has chosen: the same answer on every device
+    const b = x.b, k = [b.id, b.updated || b.added || 0, sh.single ? '' : sh.title, x.n == null ? '' : x.n].join('|');
+    let a = autoCache.get(k);
+    if (!a) {
+      const det = Shelf.detect(b, S.bare);
+      if (!sh.single) det.n = x.n; // a chapter number set by hand counts
+      a = Dom.auto(b, det, S.bare, sh.single ? '' : sh.title);
+      autoCache.set(k, a);
+    }
+    return a;
+  }
+  const domView = v => Dom.view(v || shelfView(), dom, autoOf);
+  function setDom(id, d, by) { dom.items[id] = by ? { d, by, t: Date.now() } : { d, t: Date.now() }; }
+  // Google's pick for a file the words left unsure: a domain id, '' for none, or null if Google could not answer.
+  async function askDomain(b) {
+    if (!settings.gkey || !gOcrModel) return null;
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const j = await gFetch(GEM + '/models/' + encodeURIComponent(gOcrModel) + ':generateContent',
+        { contents: [{ parts: [{ text: Dom.prompt(b, Shelf.detect(b, S.bare), S.bare) }] }], generationConfig: { temperature: 0 } }, ctl.signal, 'Gemini');
+      const parts = (((j.candidates || [])[0] || {}).content || {}).parts || [];
+      return Dom.answer(parts.map(x => x.text || '').join(''));
+    } catch { return null; } finally { clearTimeout(timer); }
+  }
+  // After files are added: each one's domain (forced: the domain folder they were dropped on). Files the words leave
+  // unsure are put to Google when a key is saved. Returns [{ b, d, label, single }].
+  async function fileDomains(added, forced) {
+    if (forced != null) { for (const b of added) setDom(b.id, forced); saveDom(); }
+    const v = shelfView(), dv = domView(v), out = [], unsure = [];
+    for (const b of added) {
+      const w = v.where.get(b.id); if (!w) continue;
+      const x = w.shelf.items[w.idx], f = { b, d: dv.where.get(b.id) || '', label: x.label, single: w.shelf.single };
+      out.push(f);
+      if (forced == null && !dom.items[b.id] && !autoOf(x, w.shelf).sure) unsure.push(f);
+    }
+    if (unsure.length && settings.gkey && gOcrModel) {
+      let n = 0;
+      for (const f of unsure.slice(0, 25)) {
+        status(`Asking Google where ${unsure.length === 1 ? '“' + f.label + '” belongs' : 'these belong (' + (++n) + ' of ' + Math.min(25, unsure.length) + ')'}…`);
+        const d = await askDomain(f.b);
+        if (d != null) { setDom(f.b.id, d, 'gemini'); f.d = d; }
+      }
+      saveDom();
+    }
+    return out;
+  }
+  function domSummary(list) { // "2 in Liver and portal system, 1 in Foundations"
+    const per = new Map();
+    for (const f of list) per.set(f.d, (per.get(f.d) || 0) + 1);
+    return [...per].sort((a, b) => b[1] - a[1]).map(([d, n]) => d ? `${n} in ${Dom.titleOf(d)}` : `${n} not sorted`).join(', ');
+  }
+  function showFiled(list) { // the files just added, each with its domain, ready to move with one tap
+    const box = $('filedBox'); box.textContent = '';
+    box.hidden = !list.length; if (!list.length) return;
+    box.appendChild(mk('p', 'filed-head', list.length === 1 ? 'Wrong domain? Pick another:' : 'Wrong domain for any of these? Pick another:'));
+    const ul = mk('ul', 'filed-list');
+    for (const f of list.slice(0, 8)) {
+      const li = mk('li');
+      li.append(mk('span', 'ft', f.label), domSel(f.b.id, f.d, true));
+      ul.appendChild(li);
+    }
+    box.appendChild(ul);
+    if (list.length > 8) box.appendChild(mk('p', 'filed-more', `The other ${list.length - 8} are in their domain folders below, each with its own menu.`));
+  }
+  // A domain menu for one file. pick: shows the current domain (after adding); otherwise a short "Move" menu for a row.
+  function domSel(id, cur, pick) {
+    const sel = mk('select', 'move dom-move' + (pick ? ' pick' : '')); sel.setAttribute('aria-label', 'Move to another domain');
+    const add = (value, text, on) => { const o = mk('option', '', text); o.value = value; if (on) o.selected = true; sel.appendChild(o); return o; };
+    if (!pick) add('__', 'Move', true);
+    for (const d of Dom.DOMAINS.concat([{ id: '', title: 'Not sorted' }])) add(d.id, (!pick && d.id === cur ? '✓ ' : '') + d.title, pick && d.id === cur);
+    sel.onclick = e => e.stopPropagation();
+    sel.onchange = () => {
+      const d = sel.value; if (d === '__' || d === cur) { if (!pick) sel.value = '__'; return; }
+      setDom(id, d); saveDom(); cur = d;
+      openDomains.add(d); saveDomOpen(); justFiled.add(id);
+      if (!pick) dupeSay(`Moved to ${Dom.titleOf(d)}.`);
+      renderBooks();
+    };
+    return sel;
   }
 
   /* ---------- importers ---------- */
@@ -310,7 +400,7 @@
     }
     let info = {};
     try { info = (await pdf.getMetadata()).info || {}; } catch {}
-    return { title: name, src: { file: file.name, title: clean(String(info.Title || '')).slice(0, 200), subject: clean(String(info.Subject || '')).slice(0, 300) }, chapters };
+    return { title: name, src: { file: file.name, title: clean(String(info.Title || '')).slice(0, 200), subject: clean(String(info.Subject || '')).slice(0, 300), keywords: clean(String(info.Keywords || '')).slice(0, 300) }, chapters };
   }
   async function pdfOutline(pdf) { // [{ page, title }] from the top level of the bookmarks (or the level under a single top entry)
     try {
@@ -409,13 +499,13 @@
     openBook(b.id);
   }
   const newId = () => 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  async function importFiles(files) {
+  async function importFiles(files, opts) {
     if (ocrCtl) { status('Wait for the current pages to finish, or press Stop.', true); return; }
     const imgs = files.filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic)$/i.test(f.name));
     if (!imgs.length) {
       $('ocrBox').hidden = true; ocrJob = null;
       if (/\.json$/i.test(files[0].name)) return importBackup(files[0]);
-      return importDocs(files.filter(f => !/\.json$/i.test(f.name)));
+      return importDocs(files.filter(f => !/\.json$/i.test(f.name)), opts);
     }
     if (!settings.gkey) { status('Reading page photos needs your Google key. Add it in Settings.', true); return; }
     const okTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
@@ -426,7 +516,8 @@
     runOcr(1, good.length);
   }
   // Several files at once (a book's chapters, say) are all added; chapters of one book go into that book's folder.
-  async function importDocs(files) {
+  async function importDocs(files, opts) {
+    opts = opts || {}; showFiled([]); justFiled = new Set();
     files = files.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     const added = [], failed = [];
     for (let i = 0; i < files.length; i++) {
@@ -443,6 +534,9 @@
       for (const b of added) lib.items[b.id] = { f: place.id, t };
       saveLib();
     }
+    const filed = await fileDomains(added, opts.domain);
+    for (const f of filed) { justFiled.add(f.b.id); openDomains.add(f.d); }
+    saveDomOpen();
     const v = shelfView(), w = v.where.get(added[0].id);
     const first = place ? v.where.get(added[0].id).shelf.items.find(x => added.includes(x.b)).b : added[0];
     openBook(first.id);
@@ -454,11 +548,15 @@
       if (sh.title === 'New book') editing = sh.id;
       renderBooks();
       status((added.length === 1 ? `Added “${v.where.get(added[0].id).shelf.items[v.where.get(added[0].id).idx].label}” to “${sh.title}”.` : `Added ${added.length} chapters to “${sh.title}”.`)
-        + (sh.title === 'New book' ? ' Give the book its name above.' : '') + keep + fail, !!fail);
+        + (sh.title === 'New book' ? ' Give the book its name above.' : '')
+        + (opts.domain != null ? ` ${added.length === 1 ? 'It is' : 'They are'} in ${Dom.titleOf(opts.domain)} under Domains.` : ` Under Domains: ${domSummary(filed)}.`) + keep + fail, !!fail);
       return;
     }
-    status((added.length === 1 ? `Added “${added[0].title}”.` : `Added ${added.length} books.`) + keep + fail, !!fail);
-    if (!fail) $('libraryDlg').close();
+    // Articles and other files on their own: show the Domains view, with each new file in its folder.
+    libMode = 'domains'; ls.set('lectern.libView', libMode);
+    renderBooks(); showFiled(filed);
+    status((added.length === 1 ? (filed[0] && filed[0].d ? `Added “${filed[0].label}” to ${Dom.titleOf(filed[0].d)}.` : `Added “${added[0].title}”. It is under Not sorted until you pick its domain.`)
+      : `Added ${added.length} files: ${domSummary(filed)}.`) + keep + fail, !!fail);
   }
   async function importFile(file, tag) {
     const name = file.name.replace(/\.[^.]+$/, '');
@@ -649,9 +747,20 @@
     if (!playing) renderChapter(si); else $('chapterSel').value = book.id + ':' + ci;
     renderBooks();
   }
+  function renderMode() {
+    $('viewBooks').setAttribute('aria-pressed', libMode === 'books' ? 'true' : 'false');
+    $('viewDomains').setAttribute('aria-pressed', libMode === 'domains' ? 'true' : 'false');
+    $('newShelfBtn').hidden = libMode !== 'books';
+    $('domNote').hidden = libMode !== 'domains';
+    if (libMode !== 'domains') $('askGoogleBtn').hidden = true;
+  }
+  let domWhere = new Map();
   function renderBooks() {
+    renderMode();
+    if (libMode === 'domains') return renderDomains();
     const ul = $('books'); ul.textContent = '';
     const v = shelfView(), here = v.where.get(book.id);
+    domWhere = domView(v).where;
     const list = v.shelves.concat([{ id: SAMPLE.id, title: SAMPLE.title, single: true, sample: true, items: [{ b: SAMPLE, label: SAMPLE.title }] }]);
     if (editing && !list.some(x => x.id === editing)) editing = '';
     for (const sh of list) ul.appendChild(shelfEl(sh, sh.sample ? book.id === SAMPLE.id : !!here && here.shelf.id === sh.id, v));
@@ -664,8 +773,8 @@
       last = sh.items.find(x => x.b.id === book.id) || last; // the chapter open now
       return plural(sh.items.length, 'chapter') + (last ? ' · reading ' + (last.n != null ? 'chapter ' + last.n : '“' + last.label + '”') : '');
     }
-    const b = sh.items[0].b, p = positions[b.id];
-    return plural(b.chapters.length, 'chapter') + (p && b.chapters.length > 1 ? ` · at chapter ${Math.min(p.c, b.chapters.length - 1) + 1}` : '') + (b.sample ? ' · built-in example' : '');
+    const b = sh.items[0].b, p = positions[b.id], d = domWhere.get(b.id);
+    return (d ? Dom.titleOf(d) + ' · ' : '') + plural(b.chapters.length, 'chapter') + (p && b.chapters.length > 1 ? ` · at chapter ${Math.min(p.c, b.chapters.length - 1) + 1}` : '') + (b.sample ? ' · built-in example' : '');
   }
   function shelfEl(sh, isCur, v) {
     const li = mk('li', 'shelf' + (sh.single ? ' single' : ' folder') + (isCur ? ' cur' : ''));
@@ -693,6 +802,74 @@
     li.appendChild(head);
     if (open) li.appendChild(sh.single ? sectionsToc(sh.items[0].b) : chaptersToc(sh));
     return li;
+  }
+  const FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+  function renderDomains() { // the ten domain folders, each listing book chapters (by book) and articles
+    const ul = $('books'); ul.textContent = '';
+    const dv = domView(), here = book.sample ? null : dv.where.get(book.id);
+    let loose = 0;
+    for (const d of dv.domains) {
+      if (d.id === '') { loose = d.groups.reduce((n, g) => n + g.items.filter(x => x.how !== 'hand' && x.how !== 'gemini').length, 0); if (!d.count) continue; }
+      ul.appendChild(domainEl(d, here === d.id));
+    }
+    $('askGoogleBtn').hidden = !(loose && settings.gkey && gOcrModel) || sorting;
+    $('askGoogleBtn').textContent = `Sort ${loose === 1 ? 'the 1 left' : 'the ' + loose + ' left'} with Google`;
+  }
+  function domainEl(d, isCur) {
+    const li = mk('li', 'shelf folder domain ' + (d.id ? 'dom-' + d.id : 'dom-none') + (isCur ? ' cur' : ''));
+    const open = openDomains.has(d.id);
+    li.classList.toggle('open', open);
+    const head = mk('div', 'shelf-head');
+    const tog = mk('button', 'shelf-toggle'); tog.type = 'button'; tog.setAttribute('aria-expanded', open ? 'true' : 'false');
+    const ico = mk('span', 'shelf-ico'); ico.setAttribute('aria-hidden', 'true'); ico.innerHTML = FOLDER;
+    const txt = mk('span', 'shelf-txt');
+    txt.append(mk('span', 'st', d.title), mk('span', 'sm', (d.count ? plural(d.count, 'item') + ' · ' : '') + d.blurb));
+    const caret = mk('span', 'caret'); caret.setAttribute('aria-hidden', 'true');
+    caret.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    tog.append(ico, txt, caret);
+    tog.onclick = () => { if (openDomains.has(d.id)) openDomains.delete(d.id); else openDomains.add(d.id); saveDomOpen(); renderBooks(); };
+    head.appendChild(tog); li.appendChild(head);
+    if (open) li.appendChild(domainToc(d));
+    // Files dropped on a domain folder go straight into it.
+    li.addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); li.classList.add('drop-on'); } });
+    li.addEventListener('dragleave', e => { if (!li.contains(e.relatedTarget)) li.classList.remove('drop-on'); });
+    li.addEventListener('drop', e => {
+      e.preventDefault(); e.stopPropagation(); endDrag(); li.classList.remove('drop-on');
+      const fs = e.dataTransfer ? Array.from(e.dataTransfer.files) : [];
+      if (fs.length) { openDomains.add(d.id); saveDomOpen(); importFiles(fs, { domain: d.id }); }
+    });
+    return li;
+  }
+  function domainToc(d) {
+    const ol = mk('ol', 'toc dom-toc');
+    if (!d.count) { ol.appendChild(mk('li', 'toc-empty', 'Nothing here yet. Drop PDFs on this folder to put them here, or move a file in with the menu on its row.')); return ol; }
+    for (const g of d.groups) {
+      ol.appendChild(mk('li', 'toc-group', g.title));
+      for (const x of g.items) {
+        const row = tocRow(x.n, x.label, x.b.id === book.id, () => openBook(x.b.id), x.b.id === book.id ? 'Reading' : '');
+        if (justFiled.has(x.b.id)) row.classList.add('just');
+        row.appendChild(domSel(x.b.id, d.id, false));
+        ol.appendChild(row);
+      }
+    }
+    return ol;
+  }
+  async function sortRest() { // Google sorts what the words left in Not sorted
+    if (sorting) return;
+    const dv = domView(), none = dv.domains.find(d => d.id === '');
+    const list = none ? [].concat(...none.groups.map(g => g.items)).filter(x => x.how !== 'hand' && x.how !== 'gemini') : [];
+    if (!list.length) return;
+    sorting = true; renderBooks();
+    let done = 0, placed = 0;
+    for (const x of list) {
+      dupeSay(`Asking Google about ${++done} of ${list.length}…`);
+      const d = await askDomain(x.b);
+      if (d == null) continue;
+      setDom(x.b.id, d, 'gemini'); if (d) { placed++; openDomains.add(d); justFiled.add(x.b.id); }
+    }
+    sorting = false; saveDom(); saveDomOpen(); renderBooks();
+    dupeSay(placed ? `Google placed ${placed} of ${plural(list.length, 'file')}.` + (placed < list.length ? ' The rest stay under Not sorted; move them with their menus.' : '')
+      : 'Google could not place these. Move each one with the menu on its row.');
   }
   function tocRow(num, title, cur, onOpen, note) {
     const row = mk('li', cur ? 'cur' : '');
@@ -767,6 +944,7 @@
       if (w && !w.shelf.single) materialize(w.shelf.id); // the rest of its book stays together
       books = books.filter(x => x.id !== b.id); delete positions[b.id]; ls.set('lectern.pos', positions);
       delete lib.items[b.id]; ls.set('lectern.lib', lib);
+      delete dom.items[b.id]; ls.set('lectern.domains', dom);
       await idb('readwrite', s => s.delete(b.id));
       if (gdrive) { const t = readTombs(); t[b.id] = Date.now(); ls.set('lectern.tomb', t); }
       syncSoon();
@@ -882,14 +1060,15 @@
           if (!lib.items[k]) lib.items[k] = Object.assign({}, de, { t });
           else { const ke = lib.items[k]; let ch = false; for (const f of ['n', 'title', 'o']) if (!(f in ke) && f in de) { ke[f] = de[f]; ch = true; } if (ch) ke.t = t; }
         }
-        delete positions[x.b.id]; delete lib.items[x.b.id];
+        if (dom.items[x.b.id] && !dom.items[k]) dom.items[k] = Object.assign({}, dom.items[x.b.id], { t }); // a domain chosen for the old copy carries over
+        delete positions[x.b.id]; delete lib.items[x.b.id]; delete dom.items[x.b.id];
         if (gdrive) tombs[x.b.id] = t;
         gone.set(x.b.id, k);
       }
       if (g.pos) positions[k] = Object.assign({}, g.pos, { t });
     }
     books = books.filter(b => !gone.has(b.id));
-    ls.set('lectern.pos', positions); ls.set('lectern.tomb', tombs); saveLib();
+    ls.set('lectern.pos', positions); ls.set('lectern.tomb', tombs); ls.set('lectern.domains', dom); saveLib();
     await idb('readwrite', st => { let rq; for (const id of gone.keys()) rq = st.delete(id); return rq; });
     $('dupeBox').hidden = true; dupeShown = '';
     if (gone.has(book.id)) openBook(gone.get(book.id)); else { header(); renderBooks(); }
@@ -898,7 +1077,7 @@
 
   /* ---------- backup ---------- */
   function exportBackup() {
-    const data = { lectern: 1, saved: new Date().toISOString(), positions, lib, books: books.filter(b => !b.sample).map(b => { const c = Object.assign({}, b); delete c.synced; return c; }) };
+    const data = { lectern: 1, saved: new Date().toISOString(), positions, lib, domains: dom, books: books.filter(b => !b.sample).map(b => { const c = Object.assign({}, b); delete c.synced; return c; }) };
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
     a.download = 'lectern-library.json'; document.body.appendChild(a); a.click(); a.remove();
@@ -918,6 +1097,7 @@
       for (const id in data.positions || {}) { const r = data.positions[id], l = positions[id]; if (!l || (r.t || 0) > (l.t || 0)) positions[id] = r; }
       ls.set('lectern.pos', positions);
       if (data.lib && SyncLib) { lib = SyncLib.mergeLib(lib, data.lib, {}).lib; ls.set('lectern.lib', lib); } // book folders come back too
+      if (data.domains && SyncLib) { dom = { items: SyncLib.mergeLib({ items: dom.items }, { items: data.domains.items || {} }, {}).lib.items }; ls.set('lectern.domains', dom); }
       header(); renderBooks(); syncSoon();
       status(n ? `Restored ${n} book${n === 1 ? '' : 's'} and your reading positions.` : 'Every book in that backup is already here. Reading positions were updated.');
     } catch (e) { status(e.message || 'That backup could not be read.', true); }
@@ -964,6 +1144,8 @@
     prefs: () => ({ values: Object.fromEntries(PREF_KEYS.map(k => [k, { v: prefValue(k), t: prefT[k] || 0 }])), skip: prefsLocal() }),
     lib: () => JSON.parse(JSON.stringify(lib)),
     async setLib(pulled) { lib = SyncLib.mergeLib(lib, pulled, {}).lib; ls.set('lectern.lib', lib); }, // keeps any change made here while syncing
+    domains: () => JSON.parse(JSON.stringify(dom)),
+    async setDomains(pulled) { dom = { items: SyncLib.mergeLib({ items: dom.items }, { items: pulled.items || {} }, {}).lib.items }; ls.set('lectern.domains', dom); },
     async setPrefs(pulled) { applyPulledPrefs(pulled); }
   };
 
@@ -1902,11 +2084,13 @@
     catch (e) { status(e.message, true); }
   };
   let dragDepth = 0;
-  window.addEventListener('dragenter', e => { if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) { dragDepth++; $('drop').classList.add('over'); $('dragVeil').classList.add('on'); } });
-  window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) { $('drop').classList.remove('over'); $('dragVeil').classList.remove('on'); } });
+  function hasFiles(e) { return !!(e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')); }
+  function endDrag() { dragDepth = 0; $('drop').classList.remove('over'); $('dragVeil').classList.remove('on'); }
+  window.addEventListener('dragenter', e => { if (hasFiles(e)) { dragDepth++; $('drop').classList.add('over'); $('dragVeil').classList.add('on'); } });
+  window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) endDrag(); });
   window.addEventListener('dragover', e => e.preventDefault());
   window.addEventListener('drop', e => {
-    e.preventDefault(); dragDepth = 0; $('drop').classList.remove('over'); $('dragVeil').classList.remove('on');
+    e.preventDefault(); endDrag();
     const fs = e.dataTransfer ? Array.from(e.dataTransfer.files) : [];
     if (fs.length) { if (!$('libraryDlg').open) $('libraryDlg').showModal(); importFiles(fs); }
   });
@@ -1970,6 +2154,11 @@
   setInterval(() => { if (gdrive && tokenOk() && document.visibilityState === 'visible') sync(); else if (gdrive) renderSync(); }, 180000);
   $('exportBtn').onclick = exportBackup;
   $('newShelfBtn').onclick = newShelf;
+  const setMode = m => { libMode = m; ls.set('lectern.libView', m); renderBooks(); };
+  $('viewBooks').onclick = () => setMode('books');
+  $('viewDomains').onclick = () => setMode('domains');
+  $('askGoogleBtn').onclick = sortRest;
+  $('libraryDlg').addEventListener('close', () => { justFiled = new Set(); showFiled([]); });
   $('dupeBtn').onclick = findDupes;
   $('dupeGo').onclick = removeDupes;
   $('dupeNo').onclick = () => { $('dupeBox').hidden = true; dupeShown = ''; };
