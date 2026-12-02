@@ -7,6 +7,7 @@
   const Shelf = window.LecternShelf; // shelf.js: book folders and chapter order
   const Dom = window.LecternDomains; // domains.js: domain folders by organ system
   const Art = window.LecternArticles; // articles.js: the journal article library shared with Ashclare Anatomy Atlas
+  const Plain = window.LecternPlain; // plain.js: the plain-language version of each journal article
 
   /* ---------- sample (public domain: Lewis Carroll, 1865) ---------- */
   const SAMPLE = {
@@ -153,7 +154,10 @@
   function saveLib() { ls.set('lectern.lib', lib); syncSoon(); }
   const saveOpen = () => ls.set('lectern.shelfOpen', [...openShelves]);
   const userBooks = () => books.filter(b => !b.sample);
-  const shelfView = () => Shelf.view(userBooks(), lib, S.bare);
+  const isPlainBook = b => !!(Plain && Plain.isPlain(b));
+  const mainBooks = () => userBooks().filter(b => !isPlainBook(b)); // plain-language versions are listed under their original
+  const twinOf = b => !b || !Plain ? null : books.find(x => x !== b && x.id === (b.plainOf || Plain.idFor(b.id))) || null;
+  const shelfView = () => Shelf.view(mainBooks(), lib, S.bare);
   function placeOf(id) { // { shelf, idx, item } for a book in the library, or null for the built-in sample
     const w = shelfView().where.get(id);
     return w ? Object.assign({ item: w.shelf.items[w.idx] }, w) : null;
@@ -280,6 +284,7 @@
     if (dom.items[id]) { delete dom.items[id]; ls.set('lectern.domains', dom); }
     await idb('readwrite', st => st.delete(id));
     if (gdrive) { const t = readTombs(); t[id] = Date.now(); ls.set('lectern.tomb', t); }
+    if (Plain && !id.startsWith(Plain.PREFIX) && books.some(b => b.id === Plain.idFor(id))) await dropQuiet(Plain.idFor(id));
   }
   // A new article from an item added here. ref: { doi, pmid } found in its text.
   function newArticle(b, ref) {
@@ -313,6 +318,7 @@
       arts.items[a.id] = a; b.article = a.id; await saveBook(b); changed = true;
       const file = droppedPdf.get(b.id);
       if (file && !a.pdf) await idb('readwrite', st => st.put({ id: a.id, blob: file, name: file.name }), 'files');
+      if (file || b.forceArticle) queuePlain(b.id); // added here: write its plain-language version too
     }
     for (const id of droppedPdf.keys()) if (!books.some(b => b.id === id)) droppedPdf.delete(id);
     // 2. One item for every article: summaries for papers new here, removals both ways.
@@ -336,7 +342,7 @@
     artHad = new Set(userBooks().filter(b => b.article && arts.items[b.article] && !arts.items[b.article].gone).map(b => b.article));
     ls.set('lectern.artHad', [...artHad]);
     if (changed) { saveArts(); ls.set('lectern.domains', dom); header(); renderBooks(); syncSoon(); }
-    upgradeSummaries(); lookUp();
+    upgradeSummaries(); lookUp(); runPlain();
   }
   // A summary becomes the whole paper once its PDF is in Drive (added in the atlas, or on another device).
   async function upgradeSummaries() {
@@ -351,7 +357,7 @@
         if (got && got.chapters && got.chapters.length) {
           Object.assign(b, { chapters: got.chapters, src: got.src, summary: false });
           await saveBook(b); models = new Map();
-          status(`“${b.title}” now has the whole paper.`);
+          status(`“${b.title}” now has the whole paper.`); queuePlain(b.id);
           if (book.id === b.id) openBook(b.id); else { header(); renderBooks(); }
           syncSoon();
         }
@@ -383,6 +389,87 @@
       await saveBook(b); saveArts();
     }
     await reconcileArticles(); renderBooks(); syncSoon();
+  }
+
+  /* ---------- plain-language versions of journal articles ---------- */
+  // Each article added here also gets a copy in everyday words, written by Gemini with the saved Google key. It keeps every
+  // finding and figure; figures a rewrite still leaves out are listed at the end of that part. The copy is its own item
+  // ('plain-<id>'), listed under the original, and syncs like any book.
+  let plainQueue = ls.get('lectern.plainQueue', []), plainBusy = null;
+  const plainProg = new Map(); // original id → "2 of 5" while its plain version is being written
+  const savePQ = () => ls.set('lectern.plainQueue', plainQueue);
+  function queuePlain(id) {
+    if (!Plain || plainQueue.includes(id)) return;
+    plainQueue.push(id); savePQ(); runPlain();
+  }
+  function runPlain() {
+    if (!plainBusy) plainBusy = plainLoop().finally(() => { plainBusy = null; });
+    return plainBusy;
+  }
+  async function plainLoop() {
+    await booksReady;
+    while (plainQueue.length) {
+      if (!Plain || !settings.gkey || !gOcrModel || navigator.onLine === false) return; // waits for a key or a connection
+      const id = plainQueue[0], b = books.find(x => x.id === id), tw = b && twinOf(b);
+      if (!b || b.summary || b.noPlain || !b.chapters || (tw && tw.plain && tw.plain.from === Plain.sourceKey(b))) { plainQueue.shift(); savePQ(); continue; }
+      try { await makePlain(b); plainQueue.shift(); savePQ(); }
+      catch (e) {
+        plainProg.delete(id); renderBooks();
+        if (!e.status || e.status === 429 || e.status >= 500) { // offline, timed out, or Google busy: try again next visit
+          status('The plain-language version of “' + b.title + '” is paused: ' + (e.message || 'Google did not answer.') + ' It carries on next time you open Lectern.', true);
+          return;
+        }
+        plainQueue.shift(); savePQ();
+        status('The plain-language version of “' + b.title + '” could not be written: ' + e.message + ' Edit on the article has “Make plain-language version” to try again.', true);
+      }
+    }
+  }
+  async function plainAsk(title, x, miss) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 180000);
+    try {
+      const j = await gFetch(GEM + '/models/' + encodeURIComponent(gOcrModel) + ':generateContent',
+        { contents: [{ parts: [{ text: Plain.prompt(title, x, miss) }] }], generationConfig: { temperature: 0.2 } }, ctl.signal, 'Gemini');
+      return Plain.parse(((((j.candidates || [])[0] || {}).content || {}).parts || []).map(p => p.text || '').join(''));
+    } finally { clearTimeout(timer); }
+  }
+  async function makePlain(b) {
+    const list = Plain.batches(b.chapters, S.bare), parts = [], model = gOcrModel, key = Plain.sourceKey(b);
+    const title = (b.src && b.src.title) || b.title;
+    for (let i = 0; i < list.length; i++) {
+      plainProg.set(b.id, `${i + 1} of ${list.length}`); renderBooks();
+      const x = list[i], src = x.paras.join('\n\n');
+      let paras = await plainAsk(title, x, null), miss = Plain.missing(src, paras.join('\n'));
+      if (miss.length || !paras.length) { // once more, naming what was left out
+        const again = await plainAsk(title, x, miss), m2 = Plain.missing(src, again.join('\n'));
+        if (again.length && (!paras.length || m2.length < miss.length)) { paras = again; miss = m2; }
+      }
+      if (!paras.length) throw Object.assign(new Error('Google sent back no text.'), { status: 400 });
+      if (miss.length) paras.push(Plain.keptNote(miss));
+      parts.push({ c: x.c, paras });
+    }
+    plainProg.delete(b.id);
+    const cur = books.find(x => x.id === b.id);
+    if (!cur || Plain.sourceKey(cur) !== key) { renderBooks(); return; } // removed or changed while it was written
+    const pb = Plain.build(cur, parts, model), old = books.find(x => x.id === pb.id);
+    if (old) { Object.assign(old, pb); await saveBook(old); } else { pb.added = Date.now(); books.push(pb); await saveBook(pb); }
+    if (book.id === pb.id) openBook(pb.id); else { header(); renderBooks(); }
+    status(`“${(placeOf(b.id) || { item: { label: b.title } }).item.label}” now has a plain-language version beside it.`);
+    syncSoon();
+  }
+  async function dropPlain(b) { // the plain version only; the original stays
+    const tw = twinOf(b); if (!tw || isPlainBook(b)) return;
+    b.noPlain = true; await saveBook(b);
+    plainQueue = plainQueue.filter(id => id !== b.id); savePQ();
+    await dropQuiet(tw.id);
+    if (book.id === tw.id) openBook(b.id); else { header(); renderBooks(); }
+    syncSoon();
+  }
+  async function askPlain(b) { // by hand, from Edit
+    if (b.noPlain) { b.noPlain = false; await saveBook(b); }
+    if (!settings.gkey || !gOcrModel) { status('A plain-language version needs your Google key. Add it in Settings and it is written straight away.', true); }
+    plainQueue = plainQueue.filter(id => id !== b.id); plainQueue.unshift(b.id); savePQ();
+    const tw = twinOf(b); if (tw && tw.plain) tw.plain.from = ''; // write it again from the current text
+    runPlain(); renderBooks();
   }
 
   /* ---------- importers ---------- */
@@ -651,7 +738,7 @@
       catch (e) { failed.push(e && e.message ? e.message : `“${files[i].name}” could not be opened.`); if (files.length === 1) { status(failed[0], true); return; } }
     }
     if (!added.length) { if (failed.length) status(failed.join(' '), true); return; }
-    const place = Shelf.placeBatch(added, lib, userBooks(), S.bare);
+    const place = Shelf.placeBatch(added, lib, mainBooks(), S.bare);
     if (place) {
       const t = Date.now();
       if (!place.existing) lib.folders[place.id] = { title: place.title, key: place.key || undefined, t };
@@ -755,6 +842,14 @@
         x.b.chapters.forEach((c, i) => opt(g, x.b.id + ':' + i, c.title));
         sel.appendChild(g);
       }
+    } else if (twinOf(book) && !book.sample) { // an article and its plain-language version: both in the menu
+      const orig = isPlainBook(book) ? twinOf(book) : book, pl = twinOf(orig);
+      for (const [x, label] of [[orig, 'Original'], [pl, 'Plain language']]) {
+        const g = document.createElement('optgroup'); g.label = label;
+        x.chapters.forEach((c, i) => opt(g, x.id + ':' + i, c.title));
+        sel.appendChild(g);
+      }
+      if (isPlainBook(book)) { const ow = placeOf(orig.id); $('bookTitle').textContent = (ow ? ow.item.label : orig.title) + ' (plain language)'; }
     } else book.chapters.forEach((c, i) => opt(sel, book.id + ':' + i, c.title));
   }
   function neighbour(step) { // the chapter before or after this one in its book folder
@@ -886,7 +981,7 @@
     renderMode();
     if (libMode === 'domains') return renderDomains();
     const ul = $('books'); ul.textContent = '';
-    const v = shelfView(), here = v.where.get(book.id);
+    const v = shelfView(), here = v.where.get(book.plainOf || book.id); // a plain version counts as its original
     domWhere = domView(v).where;
     const list = v.shelves.concat([{ id: SAMPLE.id, title: SAMPLE.title, single: true, sample: true, items: [{ b: SAMPLE, label: SAMPLE.title }] }]);
     if (editing && !list.some(x => x.id === editing)) editing = '';
@@ -901,7 +996,11 @@
       return plural(sh.items.length, 'chapter') + (last ? ' · reading ' + (last.n != null ? 'chapter ' + last.n : '“' + last.label + '”') : '');
     }
     const b = sh.items[0].b, p = positions[b.id], d = domWhere.get(b.id);
-    return (d ? Dom.titleOf(d) + ' · ' : '') + plural(b.chapters.length, 'chapter') + (p && b.chapters.length > 1 ? ` · at chapter ${Math.min(p.c, b.chapters.length - 1) + 1}` : '') + (b.sample ? ' · built-in example' : '');
+    return (d ? Dom.titleOf(d) + ' · ' : '') + plural(b.chapters.length, 'chapter') + (p && b.chapters.length > 1 ? ` · at chapter ${Math.min(p.c, b.chapters.length - 1) + 1}` : '') + plainMeta(b) + (b.sample ? ' · built-in example' : '');
+  }
+  function plainMeta(b) { // " · plain-language version too", or how far its writing has got
+    const n = plainProg.get(b.id);
+    return n ? ` · writing plain version, part ${n}` : twinOf(b) ? ' · plain-language version too' : '';
   }
   function shelfEl(sh, isCur, v) {
     const li = mk('li', 'shelf' + (sh.single ? ' single' : ' folder') + (isCur ? ' cur' : ''));
@@ -933,7 +1032,7 @@
   const FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
   function renderDomains() { // the ten domain folders, each listing book chapters (by book) and articles
     const ul = $('books'); ul.textContent = '';
-    const dv = domView(), here = book.sample ? null : dv.where.get(book.id);
+    const dv = domView(), here = book.sample ? null : dv.where.get(book.plainOf || book.id);
     let loose = 0;
     for (const d of dv.domains) {
       if (d.id === '') { loose = d.groups.reduce((n, g) => n + g.items.filter(x => x.how !== 'hand' && x.how !== 'gemini').length, 0); if (!d.count) continue; }
@@ -979,9 +1078,17 @@
         if (href) row.appendChild(artLink(href, true));
         row.appendChild(domSel(x.b.id, d.id, false));
         ol.appendChild(row);
+        const tw = twinOf(x.b), n = plainProg.get(x.b.id);
+        if (tw) ol.appendChild(plainRow(tw));
+        else if (n) ol.appendChild(mk('li', 'toc-empty plain-row', `Writing the plain-language version: part ${n}…`));
       }
     }
     return ol;
+  }
+  function plainRow(tw) { // the plain-language version, right under its original
+    const row = tocRow('', 'Plain language', tw.id === book.id, () => openBook(tw.id), tw.id === book.id ? 'Reading' : '');
+    row.classList.add('plain-row');
+    return row;
   }
   async function sortRest() { // Google sorts what the words left in Not sorted
     if (sorting) return;
@@ -1015,13 +1122,20 @@
     for (const x of sh.items) ol.appendChild(tocRow(x.n, x.label, x.b.id === book.id, () => openBook(x.b.id), x.b.id === book.id ? 'Reading' : ''));
     return ol;
   }
-  function sectionsToc(b) { // a book on its own: the chapters inside it
+  function sectionsToc(b) { // a book on its own: the chapters inside it, then its plain-language version if it has one
     const ol = mk('ol', 'toc');
-    const p = positions[b.id];
-    b.chapters.forEach((c, i) => {
-      const cur = b.id === book.id && i === ci;
-      ol.appendChild(tocRow(i + 1, c.title, cur, () => openBook(b.id, p && p.c === i ? null : { c: i, s: 0 }), cur ? 'Reading' : ''));
-    });
+    const tw = twinOf(b), n = plainProg.get(b.id);
+    const list = x => {
+      const p = positions[x.id];
+      x.chapters.forEach((c, i) => {
+        const cur = x.id === book.id && i === ci;
+        ol.appendChild(tocRow(i + 1, c.title, cur, () => openBook(x.id, p && p.c === i ? null : { c: i, s: 0 }), cur ? 'Reading' : ''));
+      });
+    };
+    if (tw || n) ol.appendChild(mk('li', 'toc-group', 'Original'));
+    list(b);
+    if (tw) { ol.appendChild(mk('li', 'toc-group', 'Plain language')); list(tw); }
+    if (n) ol.appendChild(mk('li', 'toc-empty', `Writing the plain-language version: part ${n}…`));
     return ol;
   }
 
@@ -1076,8 +1190,9 @@
       delete dom.items[b.id]; ls.set('lectern.domains', dom);
       await idb('readwrite', s => s.delete(b.id));
       if (gdrive) { const t = readTombs(); t[b.id] = Date.now(); ls.set('lectern.tomb', t); }
+      const tw = twinOf(b); if (tw && !isPlainBook(b)) await dropQuiet(tw.id); // its plain-language version goes with it
       syncSoon();
-      if (book.id === b.id) openBook(books[0].id); else { header(); renderBooks(); }
+      if (book.id === b.id || (tw && book.id === tw.id)) openBook(books[0].id); else { header(); renderBooks(); }
     };
     return del;
   }
@@ -1104,6 +1219,24 @@
       yes.onclick = () => setArticle(b, true); art.appendChild(yes);
     }
     if (art.childNodes.length) out.push(art);
+    // Its plain-language version.
+    if (Plain && !b.summary) {
+      const pl = mk('div', 'edit-acts plain-acts'), tw = twinOf(b), n = plainProg.get(b.id);
+      if (n) pl.appendChild(mk('span', 'art-note', `Writing the plain-language version: part ${n}.`));
+      else if (tw) {
+        const again = mk('button', 'btn quiet', 'Write it again'); again.type = 'button'; again.title = 'A fresh plain-language version from the original';
+        again.onclick = () => askPlain(b);
+        const rm = mk('button', 'btn quiet danger', 'Remove plain version'); rm.type = 'button';
+        rm.onclick = () => { if (rm.dataset.sure !== '1') { rm.dataset.sure = '1'; rm.textContent = 'Remove it for good?'; setTimeout(() => { rm.dataset.sure = ''; rm.textContent = 'Remove plain version'; }, 3500); return; } dropPlain(b); };
+        pl.append(mk('span', 'art-note', 'Has a plain-language version, listed under it.'), again, rm);
+      } else if (plainQueue.includes(b.id)) pl.appendChild(mk('span', 'art-note', 'Its plain-language version is waiting for your Google key or a connection.'));
+      else {
+        const mkp = mk('button', 'btn', 'Make plain-language version'); mkp.type = 'button';
+        mkp.title = 'Gemini rewrites it in everyday words, keeping every finding and figure';
+        mkp.onclick = () => askPlain(b); pl.appendChild(mkp);
+      }
+      out.push(pl);
+    }
     return out;
   }
   function editFolder(sh, v) {
@@ -1174,7 +1307,7 @@
   function dupeSay(msg) { $('dupeStatus').textContent = msg; }
   async function findDupes() {
     await booksReady;
-    const r = Shelf.duplicates(userBooks(), lib, positions, S.bare);
+    const r = Shelf.duplicates(mainBooks(), lib, positions, S.bare);
     dupeSay('');
     if (!r.count) { $('dupeBox').hidden = true; dupeShown = ''; dupeSay('No duplicates found. Each chapter is in your library once.'); return; }
     const per = new Map();
@@ -1193,7 +1326,7 @@
     $('dupeBox').hidden = false;
   }
   async function removeDupes() {
-    const r = Shelf.duplicates(userBooks(), lib, positions, S.bare);
+    const r = Shelf.duplicates(mainBooks(), lib, positions, S.bare);
     if (!r.count || dupeKey(r) !== dupeShown) { await findDupes(); if (r.count) dupeSay('Your library changed, so the list was updated. Check it and press Remove again.'); return; }
     const t = Date.now(), gone = new Map(); // removed copy → the copy that stays
     const folders = new Set();
@@ -1768,6 +1901,7 @@
     buildEngines(fromButton || !settings.premiumOffered);
     settings.premiumOffered = true;
     saveSettings(); note(''); applySettings(); loadVoices();
+    runPlain(); // plain-language versions waiting for a key
     gStatus('Connected. ' + (gModels.length ? `Gemini speech: ${gModels.map(m => m.label).join(', ')}. ` : 'Gemini speech is not available for this key. ') + (gAll.length ? 'Chirp 3 HD is available too.' : ''));
   }
   async function prepareChapter() { // fetch a whole chapter now so it plays without a connection later

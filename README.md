@@ -161,6 +161,23 @@ What Lectern does:
   reaches Drive from either app, Lectern swaps the summary for the full text.
 - Removing an article in either app removes it, and its PDF, in both.
 
+### Plain-language versions
+
+Every journal article added in Lectern also gets a plain-language version: the whole paper rewritten in everyday words
+by Gemini with the Google key saved in Settings (the cheapest Flash model the key offers, the same one used for scanned
+pages). It is a translation, not a summary: every finding, figure, limitation and conclusion is kept, technical terms are
+explained where they first appear, and reference lists are copied unchanged. `plain.js` checks each part for the
+decimals, percentages and values after =, < or > of the original; a part missing any is asked for again, and figures
+still missing are listed at the end of that part, so nothing is lost.
+
+The plain version is its own item (`plain-<original id>`, with `plainOf` set), so it plays, keeps its place and syncs
+like any book. The library lists it under its original in both views, and the contents menu at the top switches between
+Original and Plain language. Removing an article removes its plain version too. Edit on an article has
+"Make plain-language version", "Write it again" and "Remove plain version". Without a key, articles wait in a queue and
+are written once a key is saved; a lost connection or a busy Google pauses the queue until the next visit.
+
+A typical 8 to 10 page paper is cut into about 5 or 6 requests of about 1,400 words each.
+
 ## Word highlight
 
 Google's voices send audio only, with no word positions, so the word highlight is timed from the audio itself
