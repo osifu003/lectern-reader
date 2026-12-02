@@ -391,129 +391,6 @@
     await reconcileArticles(); renderBooks(); syncSoon();
   }
 
-  /* ---------- looking up papers in Techniques in Vascular and Interventional Radiology ---------- */
-  // The search runs on Europe PMC (PubMed if it does not answer). A paper added from it is an article like any other: a
-  // summary with its abstract until its PDF is added, then the whole paper with its plain-language version.
-  const J = window.LecternJournal;
-  let jq = '', jNext = null, jHits = [], jBusy = false, jSearched = false, jFor = null; // jFor: article waiting for the PDF being picked
-  const jProxy = () => (J ? J.cleanProxy(ls.get('lectern.libProxy', '')) : '');
-  function jSay(msg, err) { const el = $('jStatus'); if (el) { el.textContent = msg; el.classList.toggle('err', !!err); } status(msg, err); }
-  async function getJson(url, ms) {
-    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), ms || 15000);
-    try {
-      const r = await fetch(url, { signal: ctl.signal });
-      if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
-      return await r.json();
-    } finally { clearTimeout(tm); }
-  }
-  // One page of results. page: null for the first, then the `next` of the page before.
-  async function journalPage(q, page) {
-    if (!page || page.src === 'epmc') {
-      try {
-        const r = J.epmcParse(await getJson(J.epmcUrl(q, page && page.cursor)));
-        return { hits: r.hits, total: r.total, next: r.next ? { src: 'epmc', cursor: r.next } : null };
-      } catch (e) { if (page) throw e; } // the first page tries PubMed instead
-    }
-    const start = page && page.src === 'pubmed' ? page.start : 0;
-    const ids = J.pubmedIds(await getJson(J.pubmedSearchUrl(q, start)));
-    const hits = ids.ids.length ? J.pubmedParse(await getJson(J.pubmedSummaryUrl(ids.ids)), ids.ids) : [];
-    const end = start + ids.ids.length;
-    return { hits, total: ids.total, next: ids.ids.length && end < ids.total ? { src: 'pubmed', start: end } : null };
-  }
-  async function journalSearch(more) {
-    if (!J || jBusy) return;
-    if (!more) { jq = $('jQ').value.trim(); jHits = []; jNext = null; }
-    jBusy = true; jSearched = true; jSay(more ? 'Loading more papers…' : jq ? 'Searching the journal…' : 'Loading the newest papers…');
-    try {
-      const r = await journalPage(jq, more ? jNext : null);
-      const seen = new Set(jHits.map(h => h.doi || h.pmid));
-      jHits = jHits.concat(r.hits.filter(h => !seen.has(h.doi || h.pmid))); jNext = r.next;
-      jSay(!jHits.length ? 'No papers in this journal match that. Try fewer or other words.'
-        : jq ? `${r.total.toLocaleString()} paper${r.total === 1 ? '' : 's'} match “${jq}”, best match first.` : 'The newest papers in the journal.');
-    } catch {
-      jSay(navigator.onLine === false ? 'You are offline. Search again once you are connected.' : 'The search did not answer just now. Try again in a minute.', true);
-    } finally { jBusy = false; renderJournal(); }
-  }
-  const jBookOf = a => a ? mainBooks().find(b => b.article === a.id) || null : null;
-  function renderJournal() {
-    const ul = $('jList'); if (!ul) return;
-    ul.textContent = '';
-    for (const h of jHits) {
-      const li = mk('li', 'j-hit'), a = Art.findSame(arts.items, h), b = jBookOf(a);
-      li.append(mk('p', 'j-title', h.title), mk('p', 'j-meta', [h.authors, J.where(h)].filter(Boolean).join(' · ')));
-      if (h.abstract) { const d = mk('details', 'j-abs'); d.append(mk('summary', '', 'Abstract'), mk('p', '', h.abstract)); li.appendChild(d); }
-      const acts = mk('div', 'j-acts');
-      if (b) {
-        const d = domView().where.get(b.id) || '';
-        acts.appendChild(mk('span', 'j-in', (b.summary ? 'In your library as its abstract' : 'In your library, whole paper') + ' · ' + Dom.titleOf(d)));
-        const open = mk('button', 'btn', 'Open'); open.type = 'button';
-        open.onclick = () => { $('journalDlg').close(); if ($('libraryDlg').open) $('libraryDlg').close(); openBook(b.id); };
-        acts.appendChild(open);
-      } else {
-        const add = mk('button', 'btn primary', 'Add to library'); add.type = 'button';
-        add.onclick = async () => { add.disabled = true; await addFromJournal(h); renderJournal(); };
-        acts.appendChild(add);
-      }
-      if (!b || b.summary) {
-        const get = mk('a', 'btn', 'Get the PDF'); get.href = J.pdfPage(h, jProxy()); get.target = '_blank'; get.rel = 'noopener noreferrer';
-        get.title = 'Opens the paper on ScienceDirect, where you can download its PDF. It is added to your library too, so the PDF joins it.';
-        get.onclick = () => { if (!a) addFromJournal(h, true).then(renderJournal); };
-        const pdf = mk('button', 'btn', 'Add the PDF'); pdf.type = 'button'; pdf.title = 'Choose the PDF you downloaded for this paper';
-        pdf.onclick = async () => { const id = a ? a.id : await addFromJournal(h, true); if (!id) return; jFor = id; $('jPdfIn').click(); };
-        acts.append(get, pdf);
-      }
-      li.appendChild(acts); ul.appendChild(li);
-    }
-    $('jMore').hidden = !jNext;
-  }
-  // A search result into the article library, filed in its domain. Returns the article's id.
-  async function addFromJournal(h, quiet) {
-    const same = Art.findSame(arts.items, h);
-    if (same) return same.id;
-    const c = Dom.classify([{ text: h.title, weight: 5, max: 1 }, { text: h.abstract, weight: 1, max: 3 }]);
-    const a = Art.clean(J.toArticle(h, Art.newId(), c.sure ? c.d : ''));
-    if (!a) return null;
-    arts.items[a.id] = a; saveArts();
-    await reconcileArticles(); // makes its summary item
-    const b = jBookOf(arts.items[a.id]);
-    if (b) {
-      if (!c.sure) { await fileDomains([b]); await reconcileArticles(); } // asks Google when the words are not clear
-      const d = domView().where.get(b.id) || '';
-      justFiled.add(b.id); if (d) { openDomains.add(d); saveDomOpen(); }
-      jSay(quiet ? `Added “${a.title}” to ${d ? Dom.titleOf(d) : 'Not sorted'}. Download its PDF and add it here, or drop it anywhere in Lectern.`
-        : `Added “${a.title}” to ${d ? Dom.titleOf(d) : 'Not sorted'}, with its abstract. Add its PDF for the whole paper and a plain-language version.`);
-    }
-    renderBooks(); syncSoon();
-    return a.id;
-  }
-  // A PDF chosen for one paper: it becomes that paper's whole text, and its plain-language version is written.
-  async function attachJournalPdf(id, file) {
-    const a = arts.items[id];
-    if (!a || a.gone) { jSay('That paper is no longer in your library. Add it again first.', true); return; }
-    if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { jSay('Choose the paper’s PDF file.', true); return; }
-    let b;
-    try { b = await importFile(file, ''); } catch (e) { jSay(e && e.message ? e.message : 'That PDF could not be opened.', true); return; }
-    if (!b) return;
-    const ref = Art.findRef(Art.bookText(b, S.bare));
-    if (!J.samePaper(a, ref)) { // a different paper: it is added as itself
-      await reconcileArticles(); renderBooks(); renderJournal();
-      jSay(`That PDF is a different paper${ref.doi ? ' (DOI ' + ref.doi + ')' : ''}, so it was added on its own. “${a.title}” still waits for its PDF.`, true);
-      return;
-    }
-    b.article = a.id; await saveBook(b);
-    if (!a.pdf) await idb('readwrite', st => st.put({ id: a.id, blob: file, name: file.name }), 'files');
-    queuePlain(b.id);
-    await reconcileArticles(); // the summary gives way to the whole paper
-    renderBooks(); renderJournal(); syncSoon();
-    jSay(`“${a.title}” is now the whole paper.` + (settings.gkey ? ' Its plain-language version is being written.' : ' Its plain-language version is written once your Google key is saved in Settings.'));
-  }
-  function openJournal() {
-    if (!J) return;
-    $('jProxy').value = ls.get('lectern.libProxy', '');
-    $('journalDlg').showModal();
-    if (!jSearched) journalSearch(); else renderJournal();
-  }
-
   /* ---------- plain-language versions of journal articles ---------- */
   // Each article added here also gets a copy in everyday words, written by Gemini with the saved Google key. It keeps every
   // finding and figure; figures a rewrite still leaves out are listed at the end of that part. The copy is its own item
@@ -1336,13 +1213,6 @@
       art.appendChild(mk('span', 'art-note', b.summary ? 'A summary from your article library. Add the PDF in Lectern or the atlas to read the whole paper. Removing it here removes it from the atlas too.'
         : 'In your article library, so it is in the atlas too. Removing it here removes it there.'));
       const href = Art.link(a); if (href) art.appendChild(artLink(href));
-      if (b.summary && J && (a.doi || a.pmid)) { // its PDF, from the publisher or through the reader's library sign-in
-        const get = mk('a', 'btn', 'Get the PDF'); get.href = J.pdfPage(a, jProxy()); get.target = '_blank'; get.rel = 'noopener noreferrer';
-        get.onclick = e => e.stopPropagation();
-        const add = mk('button', 'btn', 'Add the PDF'); add.type = 'button';
-        add.onclick = e => { e.stopPropagation(); jFor = a.id; $('jPdfIn').click(); };
-        art.append(get, add);
-      }
       if (!b.summary) { const no = mk('button', 'btn quiet', 'Not a journal article'); no.type = 'button'; no.title = 'Keeps it in Lectern and takes it out of the atlas'; no.onclick = () => setArticle(b, false); art.appendChild(no); }
     } else if (/\.pdf$/i.test((b.src && b.src.file) || '')) {
       const yes = mk('button', 'btn', 'Add to article library'); yes.type = 'button'; yes.title = 'Shares it with the atlas';
@@ -2487,17 +2357,6 @@
     d.querySelector('[data-close]').onclick = () => d.close();
     d.addEventListener('click', e => { if (e.target === d) d.close(); });
   });
-  $('papersBtn').onclick = openJournal;
-  $('libPapersBtn').onclick = openJournal;
-  $('jForm').onsubmit = e => { e.preventDefault(); journalSearch(); };
-  $('jMore').onclick = () => journalSearch(true);
-  $('jProxy').onchange = e => {
-    const v = e.target.value.trim(), ok = J && J.cleanProxy(v);
-    if (v && !ok) { jSay('That is not a web address starting with https://, so it was not saved.', true); return; }
-    ls.set('lectern.libProxy', ok || ''); renderJournal();
-    jSay(ok ? 'Get the PDF now opens papers through your library sign-in.' : 'Get the PDF now opens papers on ScienceDirect directly.');
-  };
-  $('jPdfIn').onchange = e => { const f = e.target.files[0], id = jFor; e.target.value = ''; jFor = null; if (f && id) attachJournalPdf(id, f); };
   $('pickBtn').onclick = () => $('fileIn').click();
   $('fileIn').onchange = e => { const fs = Array.from(e.target.files); e.target.value = ''; if (fs.length) importFiles(fs); };
   $('ocrGo').onclick = () => {

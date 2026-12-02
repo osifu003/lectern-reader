@@ -18,7 +18,6 @@
     <span class="brand">Lectern</span>
     <span class="title" id="bookTitle"></span>
     <select id="chapterSel" aria-label="Chapter"></select>
-    <button class="btn" id="papersBtn" type="button" title="Look up papers in Techniques in Vascular and Interventional Radiology">Papers</button>
     <button class="btn" id="displayBtn" type="button">Settings</button>
     <button class="btn primary" id="libraryBtn" type="button">Library</button>
   </header>
@@ -70,7 +69,6 @@
         <small>EPUB, PDF, Word (.docx), text, Markdown or HTML. Scanned PDFs and photos of pages (JPEG or PNG, several at once) are read by Google once your key is saved. You can also drop files anywhere on the page: journal articles and other papers are filed into a domain folder by subject. Books stay on this device unless you turn on sync in Settings.</small>
         <input type="file" id="fileIn" multiple accept=".epub,.pdf,.docx,.txt,.md,.markdown,.html,.htm,text/plain,application/pdf,application/epub+zip,image/jpeg,image/png,image/webp" hidden>
       </div>
-      <div class="row2"><button class="btn" id="libPapersBtn" type="button">Look up technique papers</button></div>
       <p class="status" id="status" role="status"></p>
       <div class="filed" id="filedBox" hidden></div>
       <div class="ocr" id="ocrBox" hidden>
@@ -122,32 +120,6 @@
     </section>
   </div>
 </dialog>
-
-<dialog class="sheet" id="journalDlg" aria-labelledby="jH">
-  <div class="sheet-in">
-    <div class="sheet-head"><h3 id="jH">Technique papers</h3><button class="btn" type="button" data-close>Close</button></div>
-    <section>
-      <h4>Techniques in Vascular and Interventional Radiology</h4>
-      <p class="status">Search the journal by procedure, device or approach. A paper you add goes into your article library with its abstract, filed in its domain. Download its PDF from ScienceDirect and add it here, or drop it anywhere in Lectern, and it becomes the whole paper with a plain-language version beside it.</p>
-      <form class="j-form" id="jForm" role="search">
-        <input type="search" id="jQ" placeholder="TIPS, radial access, coil packing…" aria-label="Search the journal" autocomplete="off">
-        <button class="btn primary" type="submit">Search</button>
-      </form>
-      <p class="status" id="jStatus" role="status"></p>
-      <ul class="j-list" id="jList"></ul>
-      <button class="btn" id="jMore" type="button" hidden>More papers</button>
-    </section>
-    <section>
-      <details class="j-proxy">
-        <summary>Getting PDFs through your library</summary>
-        <p class="status">Most of the journal needs a subscription. If your library gives you a sign-in link for journals (often an address ending in <code>url=</code>), paste it here and Get the PDF opens each paper through it.</p>
-        <input type="text" id="jProxy" placeholder="https://…/login?url=" aria-label="Your library's sign-in link" autocomplete="off" spellcheck="false">
-      </details>
-      <p class="status"><a href="https://www.sciencedirect.com/journal/techniques-in-vascular-and-interventional-radiology" target="_blank" rel="noopener noreferrer">Browse the issues on ScienceDirect</a></p>
-    </section>
-  </div>
-</dialog>
-<input type="file" id="jPdfIn" accept=".pdf,application/pdf" hidden>
 
 <dialog class="sheet" id="displayDlg" aria-labelledby="dispH">
   <div class="sheet-in">
@@ -244,8 +216,7 @@
 <script src="domains.js" defer></script>
 <script src="articles.js" defer></script>
 <script src="atlas-seed.js" defer></script>
-<script src="plain.js" defer></script>
-<script src="journal.js" defer></script>
+  <script src="plain.js" defer></script>
 <script src="app.js" defer></script>
 <div class="drag-veil" id="dragVeil" aria-hidden="true"><div class="drag-veil-in"><strong>Drop to add to your library</strong><small>PDF, EPUB, Word, text or page photos. Articles are filed into their domain folder.</small></div></div>
 </body>
