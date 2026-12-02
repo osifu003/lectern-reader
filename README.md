@@ -178,6 +178,25 @@ are written once a key is saved; a lost connection or a busy Google pauses the q
 
 A typical 8 to 10 page paper is cut into about 5 or 6 requests of about 1,400 words each.
 
+### Technique papers (Techniques in Vascular and Interventional Radiology)
+
+The Papers button at the top (and "Look up technique papers" in the Library) searches *Techniques in Vascular and
+Interventional Radiology*. With nothing typed it shows the newest papers; type a procedure, device or approach for the
+best matches. Each result shows its authors, volume, issue and year, and its abstract when it has one.
+
+- The search runs on Europe PMC, which indexes every paper of the journal; if Europe PMC does not answer, PubMed's
+  E-utilities answer instead. ScienceDirect itself cannot be searched or downloaded from another site, and most of the
+  journal needs a subscription, so the PDF always comes from you (`journal.js`).
+- **Add to library** puts the paper in the article library at once, as a summary with its abstract, filed in its domain
+  (by its words, or by Google when the words are not clear). It syncs and reaches the atlas like any other article.
+- **Get the PDF** opens the paper's page on ScienceDirect (through its DOI) and adds the paper too. Under "Getting PDFs
+  through your library" you can paste your library's journal sign-in link (a proxy address such as one ending in
+  `url=`); Get the PDF then opens each paper through it. It is kept on this device only.
+- **Add the PDF** takes the PDF you downloaded. If its DOI matches, the summary becomes the whole paper, the PDF goes
+  to Drive, and its plain-language version is written. A PDF dropped anywhere in Lectern does the same, matched by the
+  DOI printed on it. A PDF that turns out to be a different paper is added as itself.
+- The same "Get the PDF" and "Add the PDF" buttons are under Edit on any article that is still a summary.
+
 ## Word highlight
 
 Google's voices send audio only, with no word positions, so the word highlight is timed from the audio itself

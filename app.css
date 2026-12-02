@@ -241,3 +241,21 @@ a { color: var(--accent); }
 .toc .plain-row .tt { font-style: italic; }
 .toc .toc-empty.plain-row { font-size: 12.5px; }
 .plain-acts .art-note { flex: 1 1 100%; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+/* technique papers: searching Techniques in Vascular and Interventional Radiology */
+.j-form { display: flex; gap: 8px; margin: 10px 0 4px; }
+.j-form input { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--page); border-radius: 8px; padding: 7px 10px; color: inherit; font: inherit; }
+.j-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.j-hit { border: 1px solid var(--line); border-radius: 12px; background: var(--page); padding: 11px 12px; display: grid; gap: 4px; }
+.j-title { margin: 0; font-family: var(--book); font-size: 15.5px; font-weight: 600; line-height: 1.3; }
+.j-meta { margin: 0; font-size: 12.5px; color: var(--muted); }
+.j-abs summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.j-abs p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; }
+.j-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.j-acts .btn { padding: 5px 10px; font-size: 13px; text-decoration: none; color: inherit; }
+.j-acts .btn.primary { color: var(--accent-fg); }
+.j-in { font-size: 12.5px; color: var(--accent); flex-basis: 100%; }
+#jMore { justify-self: start; margin-top: 8px; }
+.j-proxy summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.j-proxy input { width: 100%; }
+.j-proxy code { font-size: 12px; }
+.art-acts a.btn { text-decoration: none; color: inherit; }
