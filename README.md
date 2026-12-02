@@ -127,6 +127,57 @@ A domain chosen by hand or by Gemini is kept apart from the books (`lectern.doma
 Drive sync); the newest choice per item wins on every device, and removing a book removes its choice. Older app
 versions leave `domains.json` alone. Backup files include domain choices.
 
+## Journal article library (shared with the Ashclare Anatomy Atlas)
+
+Journal articles live in one library that Lectern and the Ashclare Anatomy Atlas both read and write. Both apps sign in
+with the same Google client, so they share the same hidden Drive app data folder, and the library is two kinds of file
+there:
+
+- `ir-articles.json`: `{ "format": "ir-articles", "v": 1, "items": { "<id>": Article } }`
+- `ir-article-<id>.pdf`: the article's PDF, when one has been added (Drive appProperties `article=<id>`,
+  `kind=article-pdf`).
+
+An Article holds: `id`, `t` (ms, when its details last changed), `gone` (true once removed), `title`, `authors`,
+`journal`, `year`, `pmid`, `doi`, `url`, `abstract`, `design`, `n`, `followUp`, `outcome`, `takeaway`, `tags`, `by`,
+`verifiedAt`, `added`, `from` (`lectern` or `atlas`), `domain` + `dt` (one of Lectern's ten domains, and when it was set),
+`slot` + `st` (the atlas's procedure slot, and when it was set; empty means the atlas should sort it), and `pdf`
+(`{ file, name, size, type }`) + `pt`.
+
+How the two copies merge (`articles.js`): the details, the domain, the slot and the PDF each keep their own newest change,
+so a move in one app never undoes an edit in the other. A removal wins only over older changes and is kept for good, so
+a removed article does not come back by itself. Each app writes its own field (Lectern the domain, the atlas the slot)
+and fills the other one only while it is empty. Ids from the atlas are `seed-…` and `p-…`; ids made in Lectern start
+with `a`.
+
+What Lectern does:
+
+- The atlas's 44 built-in papers (`atlas-seed.js`) are in the library from the start, each in its domain.
+- Papers saved in the atlas, and atlas removals, are read once from the atlas's own `ashclare-atlas-state.json`.
+  Lectern never writes that file.
+- A PDF dropped on its own that carries a DOI or PMID joins the library: its details are looked up on Europe PMC, its
+  PDF goes to Drive, and the atlas sees it next time it syncs. Edit on any PDF has "Add to article library" or
+  "Not a journal article" to correct the guess.
+- An article with no PDF yet is shown as a readable summary (study, result, why it matters, abstract). When a PDF for it
+  reaches Drive from either app, Lectern swaps the summary for the full text.
+- Removing an article in either app removes it, and its PDF, in both.
+
+### Plain-language versions
+
+Every journal article added in Lectern also gets a plain-language version: the whole paper rewritten in everyday words
+by Gemini with the Google key saved in Settings (the cheapest Flash model the key offers, the same one used for scanned
+pages). It is a translation, not a summary: every finding, figure, limitation and conclusion is kept, technical terms are
+explained where they first appear, and reference lists are copied unchanged. `plain.js` checks each part for the
+decimals, percentages and values after =, < or > of the original; a part missing any is asked for again, and figures
+still missing are listed at the end of that part, so nothing is lost.
+
+The plain version is its own item (`plain-<original id>`, with `plainOf` set), so it plays, keeps its place and syncs
+like any book. The library lists it under its original in both views, and the contents menu at the top switches between
+Original and Plain language. Removing an article removes its plain version too. Edit on an article has
+"Make plain-language version", "Write it again" and "Remove plain version". Without a key, articles wait in a queue and
+are written once a key is saved; a lost connection or a busy Google pauses the queue until the next visit.
+
+A typical 8 to 10 page paper is cut into about 5 or 6 requests of about 1,400 words each.
+
 ## Word highlight
 
 Google's voices send audio only, with no word positions, so the word highlight is timed from the audio itself

@@ -9,6 +9,8 @@
   const DOMS = 'domains.json'; // which domain folder a file was moved to (domains.js); kept apart so older versions never drop it
   // Voice and reading settings that follow the reader to every device (skip: the Skip text choices); display settings stay per device.
   const PREF_KEYS = ['gkey', 'gengine', 'glang', 'gstyle', 'voiceURI', 'rate', 'skip'];
+  const ATLAS = 'ashclare-atlas-state.json'; // Ashclare Anatomy Atlas's own file in the same folder: read for its papers, never written
+  const Art = () => root.LecternArticles || (typeof require === 'function' ? require('./articles.js') : null);
   const TOMB_DAYS = 180;
   const bookName = id => 'book-' + id + '.json';
   const bookVersion = b => b.updated || b.added || 0;
@@ -149,23 +151,29 @@
     async function read(fileId) { return (await call(API + '/files/' + encodeURIComponent(fileId) + '?alt=media')).json(); }
     async function write(fileId, name, data, props) { // create when fileId is empty, otherwise replace the content
       const body = typeof data === 'string' ? data : JSON.stringify(data);
+      return upload(fileId, name, body, 'application/json', props);
+    }
+    // A file of any kind (a PDF): body is a Blob, string or bytes; type its media type.
+    async function upload(fileId, name, body, type, props) {
       const meta = fileId ? { appProperties: props || {} } : { name, parents: ['appDataFolder'], appProperties: props || {} };
       const path = fileId ? '/files/' + encodeURIComponent(fileId) : '/files';
       const method = fileId ? 'PATCH' : 'POST';
       const size = new Blob([body]).size;
       if (size < 4.5 * 1024 * 1024) {
         const b = 'lectern' + Math.random().toString(36).slice(2);
-        const multipart = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`;
+        const head = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${type}\r\n\r\n`;
+        const multipart = typeof body === 'string' ? head + body + `\r\n--${b}--` : new Blob([head, body, `\r\n--${b}--`]);
         return (await call(UP + path + '?uploadType=multipart&fields=id,modifiedTime,appProperties', { method, headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body: multipart })).json();
       }
-      const start = await call(UP + path + '?uploadType=resumable&fields=id,modifiedTime,appProperties', { method, headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/json' }, body: JSON.stringify(meta) });
+      const start = await call(UP + path + '?uploadType=resumable&fields=id,modifiedTime,appProperties', { method, headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': type }, body: JSON.stringify(meta) });
       const loc = start.headers.get('Location');
       if (!loc) throw Object.assign(new Error('Google Drive did not accept the upload.'), { code: 'http' });
-      return (await call(loc, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body })).json();
+      return (await call(loc, { method: 'PUT', headers: { 'Content-Type': type }, body })).json();
     }
+    async function readBlob(fileId) { return (await call(API + '/files/' + encodeURIComponent(fileId) + '?alt=media')).blob(); }
     async function remove(fileId) { try { await call(API + '/files/' + encodeURIComponent(fileId), { method: 'DELETE' }); } catch (e) { if (e.code !== 'missing') throw e; } }
     async function about() { return (await call(API + '/about?fields=user(emailAddress,displayName)')).json(); }
-    return { list, read, write, remove, about };
+    return { list, read, write, upload, readBlob, remove, about };
   }
 
   // One full pass: list Drive, merge positions and deletions, move books both ways.
@@ -235,9 +243,40 @@
       result.domains = m.localChanged;
       if (m.localChanged) await store.setDomains({ items: m.lib.items });
     }
+    if (store.articles && Art()) await syncArticles(drive, store, files, result, now || Date.now());
     return result;
   }
 
-  const api = { mergeState, mergePrefs, mergeLib, planSync, createDrive, runSync, bookVersion, STATE, PREFS, LIB, DOMS, PREF_KEYS };
+  // The journal article library shared with Ashclare Anatomy Atlas (articles.js): ir-articles.json and the PDFs beside it.
+  // store: articles() -> { items }, setArticles(items), pendingPdfs() -> [{ id, blob, name }], pdfDone(id),
+  //        fromAtlas({ papers, hidden }) (optional: takes in the atlas's own saved papers, read from its file, never written)
+  async function syncArticles(drive, store, files, result, now) {
+    const A = Art();
+    const readOr = (f, d) => f ? drive.read(f.id).catch(e => { if (e.code === 'missing') return d; throw e; }) : Promise.resolve(d);
+    if (store.fromAtlas) { // until the atlas reads the shared library, its own saved papers are brought in from its file
+      const saved = A.atlasSaved(await readOr(files.find(f => f.name === ATLAS), null));
+      if (saved) await store.fromAtlas(saved);
+    }
+    const af = files.find(f => f.name === A.FILE);
+    const remote = await readOr(af, {});
+    const m = A.merge(store.articles().items, remote && remote.format === 'ir-articles' && remote.items || {});
+    const pdfs = new Map(); // article id → Drive file id
+    for (const f of files) { const x = A.PDF_RE.exec(f.name || ''); if (x && !pdfs.has(x[1])) pdfs.set(x[1], f.id); }
+    for (const p of (store.pendingPdfs ? await store.pendingPdfs() : [])) { // PDFs added here that the other app needs
+      const a = m.items[p.id];
+      if (a && !a.gone) {
+        if (!pdfs.has(p.id)) { const r = await drive.upload('', A.pdfName(p.id), p.blob, 'application/pdf', { article: p.id, kind: 'article-pdf' }); pdfs.set(p.id, r.id); }
+        if (!a.pdf) { a.pdf = { file: A.pdfName(p.id), name: p.name || 'article.pdf', size: p.blob.size || 0, type: 'application/pdf' }; a.pt = now; m.remoteChanged = m.localChanged = true; }
+      }
+      await store.pdfDone(p.id);
+    }
+    for (const [id, fileId] of pdfs) if (m.items[id] && m.items[id].gone) { await drive.remove(fileId); pdfs.delete(id); } // a removed article takes its PDF
+    if (m.remoteChanged || !af) await drive.write(af ? af.id : '', A.FILE, { format: 'ir-articles', v: 1, items: m.items }, { kind: 'articles' });
+    if (m.localChanged) await store.setArticles(m.items);
+    result.articles = m.localChanged;
+    result.pdfs = Object.fromEntries(pdfs);
+  }
+
+  const api = { mergeState, mergePrefs, mergeLib, planSync, createDrive, runSync, syncArticles, bookVersion, STATE, PREFS, LIB, DOMS, ATLAS, PREF_KEYS };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.LecternSync = api;
 })(typeof self !== 'undefined' ? self : this);

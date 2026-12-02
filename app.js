@@ -6,6 +6,8 @@
   const S = window.LecternSkip; // skip.js: what is left out of narration
   const Shelf = window.LecternShelf; // shelf.js: book folders and chapter order
   const Dom = window.LecternDomains; // domains.js: domain folders by organ system
+  const Art = window.LecternArticles; // articles.js: the journal article library shared with Ashclare Anatomy Atlas
+  const Plain = window.LecternPlain; // plain.js: the plain-language version of each journal article
 
   /* ---------- sample (public domain: Lewis Carroll, 1865) ---------- */
   const SAMPLE = {
@@ -39,11 +41,12 @@
     if (dbp) return dbp;
     dbp = new Promise((res, rej) => {
       try {
-        const r = indexedDB.open('lectern', 2);
+        const r = indexedDB.open('lectern', 3);
         r.onupgradeneeded = () => {
           const d = r.result;
           if (!d.objectStoreNames.contains('books')) d.createObjectStore('books', { keyPath: 'id' });
           if (!d.objectStoreNames.contains('audio')) d.createObjectStore('audio', { keyPath: 'key' });
+          if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' }); // article PDFs waiting to go to Drive
         };
         r.onsuccess = () => res(r.result);
         r.onerror = () => rej(r.error);
@@ -72,6 +75,7 @@
   const openShelves = new Set(ls.get('lectern.shelfOpen', [])); let editing = '';
   let dom = readDom(); // which domain folder a file was moved to (domains.js); synced as domains.json
   const openDomains = new Set(ls.get('lectern.domOpen', [])); let justFiled = new Set(), sorting = false;
+  let arts = { items: (ls.get('lectern.articles', null) || {}).items || {} }; // the shared article library (articles.js); synced as ir-articles.json
   let libMode = ls.get('lectern.libView', 'books') === 'domains' ? 'domains' : 'books';
   let books = [SAMPLE];
   let book = SAMPLE, ci = 0, si = 0;
@@ -150,7 +154,10 @@
   function saveLib() { ls.set('lectern.lib', lib); syncSoon(); }
   const saveOpen = () => ls.set('lectern.shelfOpen', [...openShelves]);
   const userBooks = () => books.filter(b => !b.sample);
-  const shelfView = () => Shelf.view(userBooks(), lib, S.bare);
+  const isPlainBook = b => !!(Plain && Plain.isPlain(b));
+  const mainBooks = () => userBooks().filter(b => !isPlainBook(b)); // plain-language versions are listed under their original
+  const twinOf = b => !b || !Plain ? null : books.find(x => x !== b && x.id === (b.plainOf || Plain.idFor(b.id))) || null;
+  const shelfView = () => Shelf.view(mainBooks(), lib, S.bare);
   function placeOf(id) { // { shelf, idx, item } for a book in the library, or null for the built-in sample
     const w = shelfView().where.get(id);
     return w ? Object.assign({ item: w.shelf.items[w.idx] }, w) : null;
@@ -258,6 +265,211 @@
       renderBooks();
     };
     return sel;
+  }
+
+  /* ---------- the journal article library, shared with Ashclare Anatomy Atlas ---------- */
+  // Every journal article has one item here and one entry in ir-articles.json in Drive, which the atlas reads too. A PDF
+  // on its own with a DOI or PMID is an article; papers the atlas gathered come in as summaries until their PDF is added.
+  const droppedPdf = new Map(); // book id → the PDF file it was read from, for this visit
+  let artHad = new Set(ls.get('lectern.artHad', [])); // articles that have had an item on this device (so a removal here counts)
+  let lastPdfs = {}; // article id → Drive file id of its PDF, from the last sync
+  const notArt = new Map(), looked = new Set(ls.get('lectern.artLooked', [])), fetching = new Set();
+  let reconciling = null;
+  const saveArts = () => ls.set('lectern.articles', arts);
+  const artOf = b => b && b.article ? arts.items[b.article] : null;
+  async function saveBook(b) { b.updated = Date.now(); b.synced = false; await idb('readwrite', st => st.put(b)); }
+  async function dropQuiet(id) { // an item removed because its article was removed in the other app or on another device
+    books = books.filter(x => x.id !== id); delete positions[id]; ls.set('lectern.pos', positions);
+    if (lib.items[id]) { delete lib.items[id]; ls.set('lectern.lib', lib); }
+    if (dom.items[id]) { delete dom.items[id]; ls.set('lectern.domains', dom); }
+    await idb('readwrite', st => st.delete(id));
+    if (gdrive) { const t = readTombs(); t[id] = Date.now(); ls.set('lectern.tomb', t); }
+    if (Plain && !id.startsWith(Plain.PREFIX) && books.some(b => b.id === Plain.idFor(id))) await dropQuiet(Plain.idFor(id));
+  }
+  // A new article from an item added here. ref: { doi, pmid } found in its text.
+  function newArticle(b, ref) {
+    const e = dom.items[b.id], t = Date.now(), w = placeOf(b.id);
+    const a = { id: Art.newId(), t, title: (b.src && b.src.title) || (w && w.item.label) || b.title, authors: '', journal: '', year: null,
+      pmid: ref.pmid || '', doi: ref.doi || '', url: '', abstract: '', design: '', n: '', followUp: '', outcome: '', takeaway: '', tags: [], by: 'you',
+      added: new Date(t).toISOString().slice(0, 10), from: 'lectern', domain: e ? e.d : (domView().where.get(b.id) || ''), dt: e ? (e.t || t) : 1, slot: '', st: 0, pt: 0 };
+    return Art.clean(a) || Object.assign(a, { title: a.title || 'Article' });
+  }
+  function reconcileArticles() { // one at a time: a second call waits for the first and runs again
+    reconciling = (reconciling || Promise.resolve()).then(reconcileOnce, reconcileOnce);
+    return reconciling;
+  }
+  async function reconcileOnce() {
+    if (!Art) return;
+    await booksReady;
+    let changed = false;
+    if (window.LecternAtlasSeed && Art.addFromAtlas(arts.items, Art.seedItems(window.LecternAtlasSeed), null).length) changed = true;
+    // 1. Articles added here: PDFs on their own with a DOI or PMID (or put in the library by hand).
+    const v = shelfView();
+    for (const sh of v.shelves) {
+      if (!sh.single) continue;
+      const b = sh.items[0].b;
+      if (b.article || b.summary || b.notArticle) continue;
+      const k = b.id + ':' + (b.updated || b.added || 0);
+      let ref = notArt.get(k);
+      if (ref === undefined) { ref = b.forceArticle ? Art.findRef(Art.bookText(b, S.bare)) : Art.isArticle(b, true, S.bare); notArt.set(k, ref); }
+      if (!ref) continue;
+      const same = Art.findSame(arts.items, ref);
+      const a = same || newArticle(b, ref);
+      arts.items[a.id] = a; b.article = a.id; await saveBook(b); changed = true;
+      const file = droppedPdf.get(b.id);
+      if (file && !a.pdf) await idb('readwrite', st => st.put({ id: a.id, blob: file, name: file.name }), 'files');
+      if (file || b.forceArticle) queuePlain(b.id); // added here: write its plain-language version too
+    }
+    for (const id of droppedPdf.keys()) if (!books.some(b => b.id === id)) droppedPdf.delete(id);
+    // 2. One item for every article: summaries for papers new here, removals both ways.
+    const mine = userBooks(), p = Art.plan(mine, arts.items, artHad);
+    for (const id of p.gone) { arts.items[id] = { id, t: Date.now(), gone: true }; changed = true; }
+    for (const id of p.drop.concat(p.summaries)) { await dropQuiet(id); changed = true; }
+    for (const id of p.create) {
+      const nb = Art.summaryBook(arts.items[id]);
+      if (books.some(b => b.id === nb.id)) { const ob = books.find(b => b.id === nb.id); ob.article = id; await saveBook(ob); continue; }
+      nb.added = Date.now(); books.push(nb); await idb('readwrite', st => st.put(nb)); changed = true;
+    }
+    // 3. Domains: a move in either app reaches the other; the newest choice wins.
+    const dv = domView();
+    for (const b of userBooks()) {
+      const a = artOf(b); if (!a || a.gone) continue;
+      const e = dom.items[b.id], et = e ? (e.t || 0) : 0;
+      if (e && et > (a.dt || 0)) { if (e.d !== a.domain || et !== a.dt) { a.domain = e.d; a.dt = et; changed = true; } }
+      else if ((a.dt || 0) > 1 && (a.dt || 0) > et) { dom.items[b.id] = { d: a.domain, t: a.dt }; changed = true; }
+      else if ((a.dt || 0) <= 1) { const d = dv.where.get(b.id) || ''; if (d !== a.domain || !a.dt) { a.domain = d; a.dt = 1; changed = true; } } // the words' choice, for the atlas's information
+    }
+    artHad = new Set(userBooks().filter(b => b.article && arts.items[b.article] && !arts.items[b.article].gone).map(b => b.article));
+    ls.set('lectern.artHad', [...artHad]);
+    if (changed) { saveArts(); ls.set('lectern.domains', dom); header(); renderBooks(); syncSoon(); }
+    upgradeSummaries(); lookUp(); runPlain();
+  }
+  // A summary becomes the whole paper once its PDF is in Drive (added in the atlas, or on another device).
+  async function upgradeSummaries() {
+    if (!drv || !tokenOk()) return;
+    for (const b of userBooks()) {
+      const a = artOf(b);
+      if (!b.summary || !a || !a.pdf || !lastPdfs[a.id] || fetching.has(a.id)) continue;
+      fetching.add(a.id);
+      try {
+        const blob = await drv.readBlob(lastPdfs[a.id]);
+        const got = await parsePdf(new File([blob], a.pdf.name || 'article.pdf', { type: 'application/pdf' }), a.title || b.title, 'Article from your library · ');
+        if (got && got.chapters && got.chapters.length) {
+          Object.assign(b, { chapters: got.chapters, src: got.src, summary: false });
+          await saveBook(b); models = new Map();
+          status(`“${b.title}” now has the whole paper.`); queuePlain(b.id);
+          if (book.id === b.id) openBook(b.id); else { header(); renderBooks(); }
+          syncSoon();
+        }
+      } catch { /* scanned or unreadable: the summary stays */ }
+    }
+  }
+  // Authors, journal, year and abstract from Europe PMC, for articles added here with a DOI or PMID.
+  async function lookUp() {
+    if (navigator.onLine === false) return;
+    for (const a of Object.values(arts.items)) {
+      if (a.gone || a.from !== 'lectern' || a.journal || looked.has(a.id) || !(a.doi || a.pmid)) continue;
+      looked.add(a.id); ls.set('lectern.artLooked', [...looked].slice(-500));
+      try {
+        const r = await fetch(Art.europePmcUrl(a));
+        const got = r.ok ? Art.fromEuropePmc(await r.json()) : null;
+        if (!got) continue;
+        const cur = arts.items[a.id]; if (!cur || cur.gone) continue;
+        for (const k of ['title', 'authors', 'journal', 'year', 'pmid', 'doi', 'abstract']) if (got[k] && (k === 'title' || !cur[k])) cur[k] = got[k]; // PubMed's title beats the PDF's
+        cur.t = Date.now(); arts.items[a.id] = Art.clean(cur) || cur; saveArts(); syncSoon();
+      } catch { /* offline or not found: try again next visit */ looked.delete(a.id); }
+    }
+  }
+  // Put an item in the library by hand, or take it out (it stays in Lectern, and the atlas drops it).
+  async function setArticle(b, on) {
+    if (on) { b.notArticle = false; b.forceArticle = true; notArt.clear(); await saveBook(b); }
+    else {
+      if (b.article && arts.items[b.article]) arts.items[b.article] = { id: b.article, t: Date.now(), gone: true };
+      artHad.delete(b.article); delete b.article; b.notArticle = true; b.forceArticle = false;
+      await saveBook(b); saveArts();
+    }
+    await reconcileArticles(); renderBooks(); syncSoon();
+  }
+
+  /* ---------- plain-language versions of journal articles ---------- */
+  // Each article added here also gets a copy in everyday words, written by Gemini with the saved Google key. It keeps every
+  // finding and figure; figures a rewrite still leaves out are listed at the end of that part. The copy is its own item
+  // ('plain-<id>'), listed under the original, and syncs like any book.
+  let plainQueue = ls.get('lectern.plainQueue', []), plainBusy = null;
+  const plainProg = new Map(); // original id → "2 of 5" while its plain version is being written
+  const savePQ = () => ls.set('lectern.plainQueue', plainQueue);
+  function queuePlain(id) {
+    if (!Plain || plainQueue.includes(id)) return;
+    plainQueue.push(id); savePQ(); runPlain();
+  }
+  function runPlain() {
+    if (!plainBusy) plainBusy = plainLoop().finally(() => { plainBusy = null; });
+    return plainBusy;
+  }
+  async function plainLoop() {
+    await booksReady;
+    while (plainQueue.length) {
+      if (!Plain || !settings.gkey || !gOcrModel || navigator.onLine === false) return; // waits for a key or a connection
+      const id = plainQueue[0], b = books.find(x => x.id === id), tw = b && twinOf(b);
+      if (!b || b.summary || b.noPlain || !b.chapters || (tw && tw.plain && tw.plain.from === Plain.sourceKey(b))) { plainQueue.shift(); savePQ(); continue; }
+      try { await makePlain(b); plainQueue.shift(); savePQ(); }
+      catch (e) {
+        plainProg.delete(id); renderBooks();
+        if (!e.status || e.status === 429 || e.status >= 500) { // offline, timed out, or Google busy: try again next visit
+          status('The plain-language version of “' + b.title + '” is paused: ' + (e.message || 'Google did not answer.') + ' It carries on next time you open Lectern.', true);
+          return;
+        }
+        plainQueue.shift(); savePQ();
+        status('The plain-language version of “' + b.title + '” could not be written: ' + e.message + ' Edit on the article has “Make plain-language version” to try again.', true);
+      }
+    }
+  }
+  async function plainAsk(title, x, miss) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 180000);
+    try {
+      const j = await gFetch(GEM + '/models/' + encodeURIComponent(gOcrModel) + ':generateContent',
+        { contents: [{ parts: [{ text: Plain.prompt(title, x, miss) }] }], generationConfig: { temperature: 0.2 } }, ctl.signal, 'Gemini');
+      return Plain.parse(((((j.candidates || [])[0] || {}).content || {}).parts || []).map(p => p.text || '').join(''));
+    } finally { clearTimeout(timer); }
+  }
+  async function makePlain(b) {
+    const list = Plain.batches(b.chapters, S.bare), parts = [], model = gOcrModel, key = Plain.sourceKey(b);
+    const title = (b.src && b.src.title) || b.title;
+    for (let i = 0; i < list.length; i++) {
+      plainProg.set(b.id, `${i + 1} of ${list.length}`); renderBooks();
+      const x = list[i], src = x.paras.join('\n\n');
+      let paras = await plainAsk(title, x, null), miss = Plain.missing(src, paras.join('\n'));
+      if (miss.length || !paras.length) { // once more, naming what was left out
+        const again = await plainAsk(title, x, miss), m2 = Plain.missing(src, again.join('\n'));
+        if (again.length && (!paras.length || m2.length < miss.length)) { paras = again; miss = m2; }
+      }
+      if (!paras.length) throw Object.assign(new Error('Google sent back no text.'), { status: 400 });
+      if (miss.length) paras.push(Plain.keptNote(miss));
+      parts.push({ c: x.c, paras });
+    }
+    plainProg.delete(b.id);
+    const cur = books.find(x => x.id === b.id);
+    if (!cur || Plain.sourceKey(cur) !== key) { renderBooks(); return; } // removed or changed while it was written
+    const pb = Plain.build(cur, parts, model), old = books.find(x => x.id === pb.id);
+    if (old) { Object.assign(old, pb); await saveBook(old); } else { pb.added = Date.now(); books.push(pb); await saveBook(pb); }
+    if (book.id === pb.id) openBook(pb.id); else { header(); renderBooks(); }
+    status(`“${(placeOf(b.id) || { item: { label: b.title } }).item.label}” now has a plain-language version beside it.`);
+    syncSoon();
+  }
+  async function dropPlain(b) { // the plain version only; the original stays
+    const tw = twinOf(b); if (!tw || isPlainBook(b)) return;
+    b.noPlain = true; await saveBook(b);
+    plainQueue = plainQueue.filter(id => id !== b.id); savePQ();
+    await dropQuiet(tw.id);
+    if (book.id === tw.id) openBook(b.id); else { header(); renderBooks(); }
+    syncSoon();
+  }
+  async function askPlain(b) { // by hand, from Edit
+    if (b.noPlain) { b.noPlain = false; await saveBook(b); }
+    if (!settings.gkey || !gOcrModel) { status('A plain-language version needs your Google key. Add it in Settings and it is written straight away.', true); }
+    plainQueue = plainQueue.filter(id => id !== b.id); plainQueue.unshift(b.id); savePQ();
+    const tw = twinOf(b); if (tw && tw.plain) tw.plain.from = ''; // write it again from the current text
+    runPlain(); renderBooks();
   }
 
   /* ---------- importers ---------- */
@@ -526,7 +738,7 @@
       catch (e) { failed.push(e && e.message ? e.message : `“${files[i].name}” could not be opened.`); if (files.length === 1) { status(failed[0], true); return; } }
     }
     if (!added.length) { if (failed.length) status(failed.join(' '), true); return; }
-    const place = Shelf.placeBatch(added, lib, userBooks(), S.bare);
+    const place = Shelf.placeBatch(added, lib, mainBooks(), S.bare);
     if (place) {
       const t = Date.now();
       if (!place.existing) lib.folders[place.id] = { title: place.title, key: place.key || undefined, t };
@@ -535,7 +747,8 @@
       saveLib();
     }
     const filed = await fileDomains(added, opts.domain);
-    for (const f of filed) { justFiled.add(f.b.id); openDomains.add(f.d); }
+    await reconcileArticles();
+    for (const f of filed) { f.d = domView().where.get(f.b.id) || f.d; justFiled.add(f.b.id); openDomains.add(f.d); } // an article the atlas had already sorted keeps its domain
     saveDomOpen();
     const v = shelfView(), w = v.where.get(added[0].id);
     const first = place ? v.where.get(added[0].id).shelf.items.find(x => added.includes(x.b)).b : added[0];
@@ -577,6 +790,7 @@
     b.id = newId(); b.added = Date.now();
     books.push(b);
     await idb('readwrite', s => s.put(b));
+    if (ext === 'pdf') droppedPdf.set(b.id, file); // kept for the article library if this turns out to be a journal article
     syncSoon(b);
     return b;
   }
@@ -628,6 +842,14 @@
         x.b.chapters.forEach((c, i) => opt(g, x.b.id + ':' + i, c.title));
         sel.appendChild(g);
       }
+    } else if (twinOf(book) && !book.sample) { // an article and its plain-language version: both in the menu
+      const orig = isPlainBook(book) ? twinOf(book) : book, pl = twinOf(orig);
+      for (const [x, label] of [[orig, 'Original'], [pl, 'Plain language']]) {
+        const g = document.createElement('optgroup'); g.label = label;
+        x.chapters.forEach((c, i) => opt(g, x.id + ':' + i, c.title));
+        sel.appendChild(g);
+      }
+      if (isPlainBook(book)) { const ow = placeOf(orig.id); $('bookTitle').textContent = (ow ? ow.item.label : orig.title) + ' (plain language)'; }
     } else book.chapters.forEach((c, i) => opt(sel, book.id + ':' + i, c.title));
   }
   function neighbour(step) { // the chapter before or after this one in its book folder
@@ -759,7 +981,7 @@
     renderMode();
     if (libMode === 'domains') return renderDomains();
     const ul = $('books'); ul.textContent = '';
-    const v = shelfView(), here = v.where.get(book.id);
+    const v = shelfView(), here = v.where.get(book.plainOf || book.id); // a plain version counts as its original
     domWhere = domView(v).where;
     const list = v.shelves.concat([{ id: SAMPLE.id, title: SAMPLE.title, single: true, sample: true, items: [{ b: SAMPLE, label: SAMPLE.title }] }]);
     if (editing && !list.some(x => x.id === editing)) editing = '';
@@ -774,7 +996,11 @@
       return plural(sh.items.length, 'chapter') + (last ? ' · reading ' + (last.n != null ? 'chapter ' + last.n : '“' + last.label + '”') : '');
     }
     const b = sh.items[0].b, p = positions[b.id], d = domWhere.get(b.id);
-    return (d ? Dom.titleOf(d) + ' · ' : '') + plural(b.chapters.length, 'chapter') + (p && b.chapters.length > 1 ? ` · at chapter ${Math.min(p.c, b.chapters.length - 1) + 1}` : '') + (b.sample ? ' · built-in example' : '');
+    return (d ? Dom.titleOf(d) + ' · ' : '') + plural(b.chapters.length, 'chapter') + (p && b.chapters.length > 1 ? ` · at chapter ${Math.min(p.c, b.chapters.length - 1) + 1}` : '') + plainMeta(b) + (b.sample ? ' · built-in example' : '');
+  }
+  function plainMeta(b) { // " · plain-language version too", or how far its writing has got
+    const n = plainProg.get(b.id);
+    return n ? ` · writing plain version, part ${n}` : twinOf(b) ? ' · plain-language version too' : '';
   }
   function shelfEl(sh, isCur, v) {
     const li = mk('li', 'shelf' + (sh.single ? ' single' : ' folder') + (isCur ? ' cur' : ''));
@@ -806,7 +1032,7 @@
   const FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
   function renderDomains() { // the ten domain folders, each listing book chapters (by book) and articles
     const ul = $('books'); ul.textContent = '';
-    const dv = domView(), here = book.sample ? null : dv.where.get(book.id);
+    const dv = domView(), here = book.sample ? null : dv.where.get(book.plainOf || book.id);
     let loose = 0;
     for (const d of dv.domains) {
       if (d.id === '') { loose = d.groups.reduce((n, g) => n + g.items.filter(x => x.how !== 'hand' && x.how !== 'gemini').length, 0); if (!d.count) continue; }
@@ -846,13 +1072,23 @@
     for (const g of d.groups) {
       ol.appendChild(mk('li', 'toc-group', g.title));
       for (const x of g.items) {
-        const row = tocRow(x.n, x.label, x.b.id === book.id, () => openBook(x.b.id), x.b.id === book.id ? 'Reading' : '');
+        const row = tocRow(x.n, x.label, x.b.id === book.id, () => openBook(x.b.id), x.b.id === book.id ? 'Reading' : x.b.summary ? 'Summary' : '');
         if (justFiled.has(x.b.id)) row.classList.add('just');
+        const a = artOf(x.b), href = a && !a.gone ? Art.link(a) : '';
+        if (href) row.appendChild(artLink(href, true));
         row.appendChild(domSel(x.b.id, d.id, false));
         ol.appendChild(row);
+        const tw = twinOf(x.b), n = plainProg.get(x.b.id);
+        if (tw) ol.appendChild(plainRow(tw));
+        else if (n) ol.appendChild(mk('li', 'toc-empty plain-row', `Writing the plain-language version: part ${n}…`));
       }
     }
     return ol;
+  }
+  function plainRow(tw) { // the plain-language version, right under its original
+    const row = tocRow('', 'Plain language', tw.id === book.id, () => openBook(tw.id), tw.id === book.id ? 'Reading' : '');
+    row.classList.add('plain-row');
+    return row;
   }
   async function sortRest() { // Google sorts what the words left in Not sorted
     if (sorting) return;
@@ -886,13 +1122,20 @@
     for (const x of sh.items) ol.appendChild(tocRow(x.n, x.label, x.b.id === book.id, () => openBook(x.b.id), x.b.id === book.id ? 'Reading' : ''));
     return ol;
   }
-  function sectionsToc(b) { // a book on its own: the chapters inside it
+  function sectionsToc(b) { // a book on its own: the chapters inside it, then its plain-language version if it has one
     const ol = mk('ol', 'toc');
-    const p = positions[b.id];
-    b.chapters.forEach((c, i) => {
-      const cur = b.id === book.id && i === ci;
-      ol.appendChild(tocRow(i + 1, c.title, cur, () => openBook(b.id, p && p.c === i ? null : { c: i, s: 0 }), cur ? 'Reading' : ''));
-    });
+    const tw = twinOf(b), n = plainProg.get(b.id);
+    const list = x => {
+      const p = positions[x.id];
+      x.chapters.forEach((c, i) => {
+        const cur = x.id === book.id && i === ci;
+        ol.appendChild(tocRow(i + 1, c.title, cur, () => openBook(x.id, p && p.c === i ? null : { c: i, s: 0 }), cur ? 'Reading' : ''));
+      });
+    };
+    if (tw || n) ol.appendChild(mk('li', 'toc-group', 'Original'));
+    list(b);
+    if (tw) { ol.appendChild(mk('li', 'toc-group', 'Plain language')); list(tw); }
+    if (n) ol.appendChild(mk('li', 'toc-empty', `Writing the plain-language version: part ${n}…`));
     return ol;
   }
 
@@ -947,16 +1190,54 @@
       delete dom.items[b.id]; ls.set('lectern.domains', dom);
       await idb('readwrite', s => s.delete(b.id));
       if (gdrive) { const t = readTombs(); t[b.id] = Date.now(); ls.set('lectern.tomb', t); }
+      const tw = twinOf(b); if (tw && !isPlainBook(b)) await dropQuiet(tw.id); // its plain-language version goes with it
       syncSoon();
-      if (book.id === b.id) openBook(books[0].id); else { header(); renderBooks(); }
+      if (book.id === b.id || (tw && book.id === tw.id)) openBook(books[0].id); else { header(); renderBooks(); }
     };
     return del;
+  }
+  function artLink(href, short) { // the article on PubMed or its journal's page
+    const l = mk('a', 'art-link', short ? (/pubmed/.test(href) ? 'PubMed' : 'Web') : (/pubmed/.test(href) ? 'Open on PubMed' : 'Open the article’s page'));
+    l.href = href; l.target = '_blank'; l.rel = 'noopener noreferrer';
+    l.onclick = e => e.stopPropagation();
+    return l;
   }
   function editSingle(sh, v) {
     const b = sh.items[0].b;
     const acts = mk('div', 'edit-acts');
     acts.append(moveSel(b, sh, v), removeBtn(b));
-    return [editHead(sh, 'Title'), acts];
+    const out = [editHead(sh, 'Title'), acts];
+    // The article library shared with the atlas: whether this item is in it.
+    const a = artOf(b), art = mk('div', 'edit-acts art-acts');
+    if (a && !a.gone) {
+      art.appendChild(mk('span', 'art-note', b.summary ? 'A summary from your article library. Add the PDF in Lectern or the atlas to read the whole paper. Removing it here removes it from the atlas too.'
+        : 'In your article library, so it is in the atlas too. Removing it here removes it there.'));
+      const href = Art.link(a); if (href) art.appendChild(artLink(href));
+      if (!b.summary) { const no = mk('button', 'btn quiet', 'Not a journal article'); no.type = 'button'; no.title = 'Keeps it in Lectern and takes it out of the atlas'; no.onclick = () => setArticle(b, false); art.appendChild(no); }
+    } else if (/\.pdf$/i.test((b.src && b.src.file) || '')) {
+      const yes = mk('button', 'btn', 'Add to article library'); yes.type = 'button'; yes.title = 'Shares it with the atlas';
+      yes.onclick = () => setArticle(b, true); art.appendChild(yes);
+    }
+    if (art.childNodes.length) out.push(art);
+    // Its plain-language version.
+    if (Plain && !b.summary) {
+      const pl = mk('div', 'edit-acts plain-acts'), tw = twinOf(b), n = plainProg.get(b.id);
+      if (n) pl.appendChild(mk('span', 'art-note', `Writing the plain-language version: part ${n}.`));
+      else if (tw) {
+        const again = mk('button', 'btn quiet', 'Write it again'); again.type = 'button'; again.title = 'A fresh plain-language version from the original';
+        again.onclick = () => askPlain(b);
+        const rm = mk('button', 'btn quiet danger', 'Remove plain version'); rm.type = 'button';
+        rm.onclick = () => { if (rm.dataset.sure !== '1') { rm.dataset.sure = '1'; rm.textContent = 'Remove it for good?'; setTimeout(() => { rm.dataset.sure = ''; rm.textContent = 'Remove plain version'; }, 3500); return; } dropPlain(b); };
+        pl.append(mk('span', 'art-note', 'Has a plain-language version, listed under it.'), again, rm);
+      } else if (plainQueue.includes(b.id)) pl.appendChild(mk('span', 'art-note', 'Its plain-language version is waiting for your Google key or a connection.'));
+      else {
+        const mkp = mk('button', 'btn', 'Make plain-language version'); mkp.type = 'button';
+        mkp.title = 'Gemini rewrites it in everyday words, keeping every finding and figure';
+        mkp.onclick = () => askPlain(b); pl.appendChild(mkp);
+      }
+      out.push(pl);
+    }
+    return out;
   }
   function editFolder(sh, v) {
     const ol = mk('ol', 'toc edit-list');
@@ -1026,7 +1307,7 @@
   function dupeSay(msg) { $('dupeStatus').textContent = msg; }
   async function findDupes() {
     await booksReady;
-    const r = Shelf.duplicates(userBooks(), lib, positions, S.bare);
+    const r = Shelf.duplicates(mainBooks(), lib, positions, S.bare);
     dupeSay('');
     if (!r.count) { $('dupeBox').hidden = true; dupeShown = ''; dupeSay('No duplicates found. Each chapter is in your library once.'); return; }
     const per = new Map();
@@ -1045,7 +1326,7 @@
     $('dupeBox').hidden = false;
   }
   async function removeDupes() {
-    const r = Shelf.duplicates(userBooks(), lib, positions, S.bare);
+    const r = Shelf.duplicates(mainBooks(), lib, positions, S.bare);
     if (!r.count || dupeKey(r) !== dupeShown) { await findDupes(); if (r.count) dupeSay('Your library changed, so the list was updated. Check it and press Remove again.'); return; }
     const t = Date.now(), gone = new Map(); // removed copy → the copy that stays
     const folders = new Set();
@@ -1077,7 +1358,7 @@
 
   /* ---------- backup ---------- */
   function exportBackup() {
-    const data = { lectern: 1, saved: new Date().toISOString(), positions, lib, domains: dom, books: books.filter(b => !b.sample).map(b => { const c = Object.assign({}, b); delete c.synced; return c; }) };
+    const data = { lectern: 1, saved: new Date().toISOString(), positions, lib, domains: dom, articles: arts, books: books.filter(b => !b.sample).map(b => { const c = Object.assign({}, b); delete c.synced; return c; }) };
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
     a.download = 'lectern-library.json'; document.body.appendChild(a); a.click(); a.remove();
@@ -1098,6 +1379,7 @@
       ls.set('lectern.pos', positions);
       if (data.lib && SyncLib) { lib = SyncLib.mergeLib(lib, data.lib, {}).lib; ls.set('lectern.lib', lib); } // book folders come back too
       if (data.domains && SyncLib) { dom = { items: SyncLib.mergeLib({ items: dom.items }, { items: data.domains.items || {} }, {}).lib.items }; ls.set('lectern.domains', dom); }
+      if (data.articles && data.articles.items && Art) { arts = { items: Art.merge(arts.items, data.articles.items).items }; saveArts(); reconcileArticles(); }
       header(); renderBooks(); syncSoon();
       status(n ? `Restored ${n} book${n === 1 ? '' : 's'} and your reading positions.` : 'Every book in that backup is already here. Reading positions were updated.');
     } catch (e) { status(e.message || 'That backup could not be read.', true); }
@@ -1146,6 +1428,12 @@
     async setLib(pulled) { lib = SyncLib.mergeLib(lib, pulled, {}).lib; ls.set('lectern.lib', lib); }, // keeps any change made here while syncing
     domains: () => JSON.parse(JSON.stringify(dom)),
     async setDomains(pulled) { dom = { items: SyncLib.mergeLib({ items: dom.items }, { items: pulled.items || {} }, {}).lib.items }; ls.set('lectern.domains', dom); },
+    // the journal article library shared with the atlas (ir-articles.json) and the PDFs that go with it
+    articles: () => JSON.parse(JSON.stringify(arts)),
+    async setArticles(items) { arts = { items: Art.merge(arts.items, items).items }; saveArts(); }, // keeps any change made here while syncing
+    async pendingPdfs() { return (await idb('readonly', st => st.getAll(), 'files')) || []; },
+    async pdfDone(id) { await idb('readwrite', st => st.delete(id), 'files'); },
+    async fromAtlas(saved) { if (Art.addFromAtlas(arts.items, null, saved).length) saveArts(); },
     async setPrefs(pulled) { applyPulledPrefs(pulled); }
   };
 
@@ -1251,6 +1539,8 @@
       header(); $('chapterSel').value = book.id + ':' + ci;
       if (!playing) renderChapter(si);
     }
+    if (r.pdfs) lastPdfs = r.pdfs;
+    reconcileArticles();
     if (r.downloaded || r.removed) {
       const parts = [];
       if (r.downloaded) parts.push(`${r.downloaded} book${r.downloaded === 1 ? '' : 's'} from your other devices`);
@@ -1611,6 +1901,7 @@
     buildEngines(fromButton || !settings.premiumOffered);
     settings.premiumOffered = true;
     saveSettings(); note(''); applySettings(); loadVoices();
+    runPlain(); // plain-language versions waiting for a key
     gStatus('Connected. ' + (gModels.length ? `Gemini speech: ${gModels.map(m => m.label).join(', ')}. ` : 'Gemini speech is not available for this key. ') + (gAll.length ? 'Chirp 3 HD is available too.' : ''));
   }
   async function prepareChapter() { // fetch a whole chapter now so it plays without a connection later
@@ -2190,6 +2481,7 @@
       if (lastId && lastId !== SAMPLE.id && books.some(b => b.id === lastId)) openBook(lastId); else { header(); renderBooks(); }
     }
   });
+  reconcileArticles(); // the atlas's papers join the library on first run, even before signing in
   renderSync();
   if (back && back.token) booksReady.then(() => onToken(back.token, back.exp));
   else if (back && back.error) toast(back.error === 'access_denied' ? 'Sign-in was cancelled.' : 'Google sign-in did not finish. Try again in Settings.', true);
