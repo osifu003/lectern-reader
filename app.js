@@ -303,6 +303,7 @@
     await booksReady;
     let changed = false;
     if (window.LecternAtlasSeed && Art.addFromAtlas(arts.items, Art.seedItems(window.LecternAtlasSeed), null).length) changed = true;
+    if (window.LecternLibrarySeed && Art.addFromAtlas(arts.items, Art.librarySeedItems(window.LecternLibrarySeed), null).length) changed = true; // papers added on his ask
     // 1. Articles added here: PDFs on their own with a DOI or PMID (or put in the library by hand).
     const v = shelfView();
     for (const sh of v.shelves) {

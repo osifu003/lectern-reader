@@ -152,6 +152,8 @@ with `a`.
 What Lectern does:
 
 - The atlas's 44 built-in papers (`atlas-seed.js`) are in the library from the start, each in its domain.
+- Papers added on request from Lectern (`library-seed.js`, ids starting with `a`) come in the same way, once each: a
+  summary filed by its atlas slot, replaced by the full text when the PDF is dropped in.
 - Papers saved in the atlas, and atlas removals, are read once from the atlas's own `ashclare-atlas-state.json`.
   Lectern never writes that file.
 - A PDF dropped on its own that carries a DOI or PMID joins the library: its details are looked up on Europe PMC, its
