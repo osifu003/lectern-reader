@@ -109,6 +109,48 @@
       by: 'claude',
       verifiedAt: 'https://pubmed.ncbi.nlm.nih.gov/39504004/',
       added: '2026-12-03'
+    },
+    {
+      id: 'a39874026',
+      slot: 'dvt',
+      title: 'Aspirin Plus Rivaroxaban Versus Rivaroxaban Alone for the Prevention of Venous Stent Thrombosis Among Patients With Post-Thrombotic Syndrome: The Multicenter, Multinational, Randomized, Open-Label ARIVA Trial',
+      authors: 'Barco S, Jalaie H, Sebastian T, Wolf S, Fumagalli RM, Lichtenberg M, Zeller T, Erbel C, Schlager O, Kucher N',
+      journal: 'Circulation',
+      year: 2025,
+      pmid: '39874026',
+      doi: '10.1161/circulationaha.124.073050',
+      url: '',
+      design: 'ARIVA randomized open-label trial: aspirin 100 mg plus rivaroxaban 20 mg vs rivaroxaban 20 mg alone after venous stenting for post-thrombotic syndrome',
+      n: '169 randomized, 162 analyzed',
+      followUp: '6 months',
+      outcome: 'Primary patency at 6 months 94.8% with aspirin plus rivaroxaban vs 92.4% with rivaroxaban alone (difference 2.4%, 95% CI -13.6 to 18.0). Villalta score fell by 6.7 vs 7.0 points (P = 0.36). No other differences, and no major bleeding.',
+      takeaway: 'After stenting for post-thrombotic syndrome, adding aspirin to rivaroxaban did not improve 6-month patency, which was high in both groups.',
+      abstract: 'Background: In patients with post-thrombotic syndrome, stent recanalization of iliofemoral veins or the inferior vena cava can restore venous patency and improve functional outcomes. The risk of stent thrombosis is particularly increased during the first 6 months after intervention. The ARIVA trial (Aspirin Plus Rivaroxaban Versus Rivaroxaban Alone for the Prevention of Venous Stent Thrombosis in Patients With PTS) tested whether 100 mg of daily aspirin plus 20 mg of rivaroxaban is superior to 20 mg of rivaroxaban alone to prevent stent thrombosis within 6 months after stent placement for post-thrombotic syndrome. Methods: In this multinational, academic, open-label, independently adjudicated trial, patients with a Villalta score >4 points and a stenosis or occlusion of the inferior vena cava, iliac veins, or common femoral vein successfully treated with venous stent placement were randomized in a 1:1 fashion to the study groups. Key exclusion criteria included <18 or >75 years of age, contraindications to anticoagulant use, or acute venous thrombosis <3 months. The primary efficacy outcome was the composite of no occlusion in the treated segment assessed at serial duplex ultrasound examinations or no reintervention needed to maintain patency within 6 months. Secondary outcomes, including Villalta score, quality of life, and safety outcomes, were also assessed. The study was registered at ClinicalTrials.gov (NCT04128956). Results: From 2020 through 2022, 172 patients were screened, 169 were randomized, and 162 were included in the full analysis set, receiving either aspirin plus rivaroxaban (n=80) or rivaroxaban alone (n=82) for 6 months. Mean±SD age was 42.8±14.7 years; 103 patients (60.9%) were women; 154 patients (97.5%) were White; and leg ulcers were present in 7% of patients. The primary patency rate at 6 months was 94.8% versus 92.4% (absolute risk difference, 2.4% [95% CI, -13.6 to 18.0]), respectively. The mean±SD decrease in the Villalta score for the affected leg (without ulcer) from baseline to 6 months was -6.7±4.4 and -7.0±5.2 points (P=0.36), respectively. There were no differences in other outcomes or quality of life at 6 months. No major bleeding occurred. Conclusions: The overall primary patency rate during the first 6 months after endovascular intervention for post-thrombotic syndrome was higher than expected and comparable between patients receiving aspirin combined with rivaroxaban and those receiving rivaroxaban alone.',
+      tags: ['venous stent', 'post-thrombotic syndrome', 'anticoagulation', 'RCT'],
+      by: 'claude',
+      verifiedAt: 'https://pubmed.ncbi.nlm.nih.gov/39874026/',
+      added: '2026-12-03'
+    },
+    {
+      id: 'a41972998',
+      slot: 'dvt',
+      title: 'Endovascular Therapy for Post-Thrombotic Syndrome: A Randomized Trial',
+      authors: 'Vedantham S, Kahn SR, Marston WA, Weinberg I, Sista AK, Magnuson EA, Cohen DJ, et al.; C-TRACT Trial Investigators',
+      journal: 'N Engl J Med',
+      year: 2026,
+      pmid: '41972998',
+      doi: '10.1056/nejmoa2519001',
+      url: '',
+      design: 'C-TRACT randomized phase 3 trial: iliac vein stenting plus enhanced antithrombotic therapy plus standard care vs standard care alone, blinded outcome assessment',
+      n: '225 patients with moderate or severe post-thrombotic syndrome and iliac vein obstruction',
+      followUp: '6 months (primary outcome)',
+      outcome: 'Mean VCSS at 6 months 8.1 with endovascular therapy vs 10.0 without (adjusted difference -2.0, P = 0.001). Venous quality of life better by 14.5 points (P < 0.001) and SF-36 physical score by 6.1 points (P < 0.001). Bleeding 11.6% vs 3.6% (P = 0.03).',
+      takeaway: 'In moderate or severe post-thrombotic syndrome with iliac vein obstruction, stenting lessened symptoms and improved quality of life over 6 months, at the cost of more bleeding.',
+      abstract: 'Background: Post-thrombotic syndrome is common after deep-vein thrombosis and can cause severe symptoms involving the limbs that impair patients\' activity and quality of life. Endovascular therapy can eliminate chronic venous obstruction and is hypothesized to reduce the severity of post-thrombotic syndrome. Methods: We randomly assigned 225 patients with moderate or severe post-thrombotic syndrome and imaging-confirmed iliac-vein obstruction to receive endovascular therapy (iliac-vein stent placement and enhanced antithrombotic therapy) plus standard post-thrombotic syndrome care or standard post-thrombotic syndrome care alone. The severity of post-thrombotic syndrome at 6 months (the primary outcome) was assessed with the validated Venous Clinical Severity Score (VCSS) tool (scores range from 0 to 30, with higher scores indicating more severe post-thrombotic syndrome) by evaluators who were unaware of the group assignments. Key secondary outcomes included venous disease-specific and overall quality of life. Results: At 6 months, the severity of post-thrombotic syndrome was lower in the endovascular-therapy group than in the no-endovascular-therapy group (mean [±SD] VCSS, 8.1±5.1 vs. 10.0±4.9; adjusted difference, -2.0; P = 0.001). Venous disease-specific quality of life as assessed with the Venous Insufficiency Epidemiological and Economic Study Quality of Life questionnaire was better in the endovascular-therapy group than in the no-endovascular-therapy group at 6 months (adjusted difference, 14.5 points; P<0.001), as was overall quality of life as assessed with the Medical Outcomes Study 36-Item Short-Form Health Status Survey physical component summary score (adjusted difference, 6.1 points; P<0.001); scores on both tools range from 0 to 100. Through 6 months, bleeding was more common in the endovascular-therapy group than in the no-endovascular-therapy group (in 11.6% vs. 3.6% of the patients; P = 0.03). Conclusions: Among patients with moderate or severe post-thrombotic syndrome and iliac-vein obstruction, endovascular therapy led to less severe post-thrombotic syndrome and better health-related quality of life than standard care over a 6-month period but with a higher risk of bleeding. (Funded by the National Heart, Lung, and Blood Institute and others; C-TRACT ClinicalTrials.gov number, NCT03250247.)',
+      tags: ['venous stent', 'post-thrombotic syndrome', 'C-TRACT', 'RCT'],
+      by: 'claude',
+      verifiedAt: 'https://pubmed.ncbi.nlm.nih.gov/41972998/',
+      added: '2026-12-03'
     }
   ];
   if (typeof module === 'object' && module.exports) module.exports = papers; else root.LecternLibrarySeed = papers;
