@@ -182,3 +182,23 @@ test('sync: an older shared file that is not the article library is left alone',
   assert.strictEqual(drive.files.s.data.format, 'ir-articles');
   assert.ok(drive.files.s.data.items.x);
 });
+
+test('papers added on his ask come in once, from Lectern, filed by slot, ready to match his PDF', () => {
+  const lib = require('../library-seed.js');
+  const items = A.seedItems(seed);
+  const add = A.librarySeedItems(lib);
+  const a = add.a26169756;
+  assert.ok(a, 'the caval penetration review is there');
+  assert.strictEqual(a.from, 'lectern');
+  assert.strictEqual(a.domain, 'venous');
+  assert.strictEqual(a.slot, 'ivc-filter');
+  assert.strictEqual(a.t, Date.parse('2026-12-03T12:00:00Z'));
+  assert.ok(/Caval penetration is a frequent/.test(a.abstract));
+  assert.deepStrictEqual(A.addFromAtlas(items, add, null), ['a26169756']);
+  assert.deepStrictEqual(A.addFromAtlas(items, A.librarySeedItems(lib), null), [], 'only once');
+  assert.strictEqual(A.findSame(items, { doi: '10.1161/CIRCULATIONAHA.115.016468' }).id, 'a26169756', 'his PDF finds it by DOI');
+  items.a26169756 = { id: 'a26169756', t: Date.now(), gone: true };
+  assert.deepStrictEqual(A.addFromAtlas(items, A.librarySeedItems(lib), null), [], 'removed stays removed');
+  const b = A.summaryBook(add.a26169756);
+  assert.ok(b.chapters.some(c => c.title === 'Abstract'));
+});

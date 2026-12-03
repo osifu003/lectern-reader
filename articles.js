@@ -159,8 +159,8 @@
 
   // ---------- between the two apps ----------
   // An atlas Paper (evidence.ts) as an article. t: the time it counts as changed.
-  function fromPaper(p, t) {
-    const a = clean(Object.assign({}, p, { from: 'atlas', t }));
+  function fromPaper(p, t, from) {
+    const a = clean(Object.assign({}, p, { from: from || 'atlas', t }));
     if (!a) return null;
     const slot = a.slot === 'unsorted' ? '' : a.slot;
     a.slot = slot; a.st = slot ? t : 0;
@@ -171,6 +171,16 @@
   function seedItems(papers) {
     const out = {};
     for (const p of papers || []) { const a = fromPaper(p, SEED_T); if (a) out[a.id] = a; }
+    return out;
+  }
+  // Papers added to the library from Lectern on Anthony's ask (library-seed.js), dated the day each was added.
+  function librarySeedItems(papers) {
+    const out = {};
+    for (const p of papers || []) {
+      const day = Date.parse(String(p && p.added || '') + 'T12:00:00Z');
+      const a = fromPaper(p, Number.isFinite(day) ? day : SEED_T, 'lectern');
+      if (a) out[a.id] = a;
+    }
     return out;
   }
   // Adds what is missing from items: articles from seed, then the atlas's own saved papers and removals
@@ -268,6 +278,6 @@
 
   const newId = () => 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const api = { FILE, PDF_RE, pdfName, SEED_T, SLOT_DOMAIN, clean, merge, mergeOne, findRef, bookText, isArticle, findSame,
-    fromPaper, seedItems, addFromAtlas, atlasSaved, link, cite, summaryBook, plan, europePmcUrl, fromEuropePmc, newId };
+    fromPaper, seedItems, librarySeedItems, addFromAtlas, atlasSaved, link, cite, summaryBook, plan, europePmcUrl, fromEuropePmc, newId };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.LecternArticles = api;
 })(typeof self !== 'undefined' ? self : this);
