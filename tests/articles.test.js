@@ -194,8 +194,15 @@ test('papers added on his ask come in once, from Lectern, filed by slot, ready t
   assert.strictEqual(a.slot, 'ivc-filter');
   assert.strictEqual(a.t, Date.parse('2026-12-03T12:00:00Z'));
   assert.ok(/Caval penetration is a frequent/.test(a.abstract));
-  assert.deepStrictEqual(A.addFromAtlas(items, add, null), ['a26169756']);
+  assert.deepStrictEqual(A.addFromAtlas(items, add, null), lib.map(p => p.id), 'every paper comes in');
   assert.deepStrictEqual(A.addFromAtlas(items, A.librarySeedItems(lib), null), [], 'only once');
+  for (const p of lib) {
+    const x = add[p.id];
+    assert.ok(x && x.from === 'lectern' && x.domain === 'venous' && x.abstract.length > 200 && x.pmid && x.doi, p.id);
+    assert.strictEqual(x.id, 'a' + x.pmid, 'the id is the PMID, so it is never reused');
+    assert.ok(!Object.values(A.seedItems(seed)).some(s => s.pmid === x.pmid || (s.doi && s.doi.toLowerCase() === x.doi.toLowerCase())), p.id + ' is not already an atlas paper');
+  }
+  assert.ok(/8-year follow-up is also in your library/.test(add.a9459643.design) && /2-year results are also in your library/.test(add.a16009794.design), 'the two PREPIC reports point to each other');
   assert.strictEqual(A.findSame(items, { doi: '10.1161/CIRCULATIONAHA.115.016468' }).id, 'a26169756', 'his PDF finds it by DOI');
   items.a26169756 = { id: 'a26169756', t: Date.now(), gone: true };
   assert.deepStrictEqual(A.addFromAtlas(items, A.librarySeedItems(lib), null), [], 'removed stays removed');
