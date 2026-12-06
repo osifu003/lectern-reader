@@ -245,3 +245,13 @@ a { color: var(--accent); }
 a.btn { text-decoration: none; color: inherit; display: inline-block; }
 .evidence-note { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
 .evidence-note a { color: var(--accent); font-weight: 600; }
+
+/* Articles view: journal articles inside their organ-system folders */
+.art-list { list-style: none; margin: 0; padding: 0 6px 8px 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.art-list > li.shelf { border-left: 2px solid color-mix(in srgb, var(--dc) 45%, var(--line)); }
+.art-list > li.just .st { font-weight: 700; }
+.art-list .shelf-head select.dom-move { margin-left: 2px; }
+.art-list { padding-left: 8px; }
+.art-list .shelf-ico { display: none; }
+.art-list .shelf-toggle { padding-left: 10px; gap: 8px; }
+.art-list .shelf .st { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; font-size: 15px; }

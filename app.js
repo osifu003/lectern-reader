@@ -75,8 +75,9 @@
   const openShelves = new Set(ls.get('lectern.shelfOpen', [])); let editing = '';
   let dom = readDom(); // which domain folder a file was moved to (domains.js); synced as domains.json
   const openDomains = new Set(ls.get('lectern.domOpen', [])); let justFiled = new Set(), sorting = false;
+  const openArtDom = new Set(ls.get('lectern.artDomOpen', [])), saveArtOpen = () => ls.set('lectern.artDomOpen', [...openArtDom]);
   let arts = { items: (ls.get('lectern.articles', null) || {}).items || {} }; // the shared article library (articles.js); synced as ir-articles.json
-  let libMode = ls.get('lectern.libView', 'books') === 'domains' ? 'domains' : 'books';
+  let libMode = ['domains', 'articles'].includes(ls.get('lectern.libView', 'books')) ? ls.get('lectern.libView', 'books') : 'books';
   let books = [SAMPLE];
   let book = SAMPLE, ci = 0, si = 0;
   let sents = [], suffix = [];
@@ -260,7 +261,7 @@
     sel.onchange = () => {
       const d = sel.value; if (d === '__' || d === cur) { if (!pick) sel.value = '__'; return; }
       setDom(id, d); saveDom(); cur = d;
-      openDomains.add(d); saveDomOpen(); justFiled.add(id);
+      openDomains.add(d); saveDomOpen(); openArtDom.add(d); saveArtOpen(); justFiled.add(id);
       if (!pick) dupeSay(`Moved to ${Dom.titleOf(d)}.`);
       renderBooks();
     };
@@ -973,18 +974,23 @@
   function renderMode() {
     $('viewBooks').setAttribute('aria-pressed', libMode === 'books' ? 'true' : 'false');
     $('viewDomains').setAttribute('aria-pressed', libMode === 'domains' ? 'true' : 'false');
+    $('viewArticles').setAttribute('aria-pressed', libMode === 'articles' ? 'true' : 'false');
     $('newShelfBtn').hidden = libMode !== 'books';
-    $('domNote').hidden = libMode !== 'domains';
-    if (libMode !== 'domains') $('askGoogleBtn').hidden = true;
+    $('domNote').hidden = libMode === 'books';
+    $('domNote').textContent = libMode === 'articles'
+      ? 'Journal articles only, by organ system. Books and their chapters are under Books. Use Move on any article to refile it.'
+      : 'Every book chapter and article, by organ system. Drop PDFs anywhere and each goes to its best domain, or drop them on a domain to put them there. Use the menu on any row to move it.';
+    if (libMode === 'books') $('askGoogleBtn').hidden = true;
   }
   let domWhere = new Map();
   function renderBooks() {
     renderMode();
     if (libMode === 'domains') return renderDomains();
+    if (libMode === 'articles') return renderArticles();
     const ul = $('books'); ul.textContent = '';
     const v = shelfView(), here = v.where.get(book.plainOf || book.id); // a plain version counts as its original
     domWhere = domView(v).where;
-    const list = v.shelves.concat([{ id: SAMPLE.id, title: SAMPLE.title, single: true, sample: true, items: [{ b: SAMPLE, label: SAMPLE.title }] }]);
+    const list = v.shelves.filter(sh => !isArtShelf(sh)).concat([{ id: SAMPLE.id, title: SAMPLE.title, single: true, sample: true, items: [{ b: SAMPLE, label: SAMPLE.title }] }]);
     if (editing && !list.some(x => x.id === editing)) editing = '';
     for (const sh of list) ul.appendChild(shelfEl(sh, sh.sample ? book.id === SAMPLE.id : !!here && here.shelf.id === sh.id, v));
   }
@@ -996,7 +1002,11 @@
       last = sh.items.find(x => x.b.id === book.id) || last; // the chapter open now
       return plural(sh.items.length, 'chapter') + (last ? ' · reading ' + (last.n != null ? 'chapter ' + last.n : '“' + last.label + '”') : '');
     }
-    const b = sh.items[0].b, p = positions[b.id], d = domWhere.get(b.id);
+    const b = sh.items[0].b, p = positions[b.id], d = domWhere.get(b.id), a = artOf(b);
+    if (a && !a.gone && libMode === 'articles') {
+      return ([a.journal, a.year].filter(Boolean).join(', ') || 'Journal article') + (b.summary ? ' · summary until its PDF is added' : '')
+        + (p && b.chapters.length > 1 ? ` · at section ${Math.min(p.c, b.chapters.length - 1) + 1}` : '') + plainMeta(b);
+    }
     return (d ? Dom.titleOf(d) + ' · ' : '') + plural(b.chapters.length, 'chapter') + (p && b.chapters.length > 1 ? ` · at chapter ${Math.min(p.c, b.chapters.length - 1) + 1}` : '') + plainMeta(b) + (b.sample ? ' · built-in example' : '');
   }
   function plainMeta(b) { // " · plain-language version too", or how far its writing has got
@@ -1031,6 +1041,69 @@
     return li;
   }
   const FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+  const isArtBook = b => { const a = artOf(b); return !!a && !a.gone; };
+  const isArtShelf = sh => !!sh && sh.single && !sh.sample && isArtBook(sh.items[0].b);
+  function articleDomains(v) { // the domains that hold journal articles, each with its articles, newest first
+    const dv = domView(v), out = [];
+    for (const d of dv.domains) {
+      const items = [].concat(...d.groups.filter(g => !g.book).map(g => g.items)).filter(x => isArtBook(x.b));
+      if (!items.length) continue;
+      const year = x => +(artOf(x.b).year || 0);
+      items.sort((x, y) => year(y) - year(x) || x.label.localeCompare(y.label, undefined, { numeric: true, sensitivity: 'base' }));
+      out.push({ id: d.id, title: d.title, blurb: d.blurb, items });
+    }
+    return { domains: out, where: dv.where };
+  }
+  function renderArticles() { // journal articles alone, filed by organ system; books stay under Books
+    const ul = $('books'); ul.textContent = '';
+    const v = shelfView(), ad = articleDomains(v); domWhere = ad.where;
+    const shelves = new Map(v.shelves.filter(isArtShelf).map(sh => [sh.items[0].b.id, sh]));
+    if (editing && !shelves.has(editing.replace(/^s:/, '')) && ![...shelves.values()].some(sh => sh.id === editing)) editing = '';
+    const curId = book.plainOf || book.id;
+    let loose = 0;
+    for (const d of ad.domains) {
+      if (d.id === '') loose = d.items.filter(x => x.how !== 'hand' && x.how !== 'gemini').length;
+      ul.appendChild(artDomainEl(d, d.items.map(x => shelves.get(x.b.id)).filter(Boolean), d.items.some(x => x.b.id === curId), v));
+    }
+    if (!ad.domains.length) ul.appendChild(mk('li', 'toc-empty', 'No journal articles yet. Drop a paper’s PDF that carries a DOI or PMID and it is filed here by organ system.'));
+    $('askGoogleBtn').hidden = !(loose && settings.gkey && gOcrModel) || sorting;
+    $('askGoogleBtn').textContent = `Sort ${loose === 1 ? 'the 1 article left' : 'the ' + loose + ' articles left'} with Google`;
+  }
+  function artDomainEl(d, shelves, isCur, v) {
+    const li = mk('li', 'shelf folder domain art-domain ' + (d.id ? 'dom-' + d.id : 'dom-none') + (isCur ? ' cur' : ''));
+    const open = openArtDom.has(d.id) || shelves.some(sh => sh.id === editing);
+    li.classList.toggle('open', open);
+    const head = mk('div', 'shelf-head');
+    const tog = mk('button', 'shelf-toggle'); tog.type = 'button'; tog.setAttribute('aria-expanded', open ? 'true' : 'false');
+    const ico = mk('span', 'shelf-ico'); ico.setAttribute('aria-hidden', 'true'); ico.innerHTML = FOLDER;
+    const txt = mk('span', 'shelf-txt');
+    txt.append(mk('span', 'st', d.title), mk('span', 'sm', plural(shelves.length, 'article') + ' · ' + d.blurb));
+    const caret = mk('span', 'caret'); caret.setAttribute('aria-hidden', 'true');
+    caret.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    tog.append(ico, txt, caret);
+    tog.onclick = () => { if (openArtDom.has(d.id)) openArtDom.delete(d.id); else openArtDom.add(d.id); saveArtOpen(); renderBooks(); };
+    head.appendChild(tog); li.appendChild(head);
+    if (open) {
+      const list = mk('ul', 'books art-list');
+      const curId = book.plainOf || book.id;
+      for (const sh of shelves) {
+        const el = shelfEl(sh, sh.items[0].b.id === curId, v);
+        const sh_head = el.querySelector(':scope > .shelf-head');
+        if (sh_head) sh_head.insertBefore(domSel(sh.items[0].b.id, d.id, false), sh_head.querySelector('.edit'));
+        if (justFiled.has(sh.items[0].b.id)) el.classList.add('just');
+        list.appendChild(el);
+      }
+      li.appendChild(list);
+    }
+    li.addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); li.classList.add('drop-on'); } });
+    li.addEventListener('dragleave', e => { if (!li.contains(e.relatedTarget)) li.classList.remove('drop-on'); });
+    li.addEventListener('drop', e => {
+      e.preventDefault(); e.stopPropagation(); endDrag(); li.classList.remove('drop-on');
+      const fs = e.dataTransfer ? Array.from(e.dataTransfer.files) : [];
+      if (fs.length) { openArtDom.add(d.id); saveArtOpen(); openDomains.add(d.id); saveDomOpen(); importFiles(fs, { domain: d.id }); }
+    });
+    return li;
+  }
   function renderDomains() { // the ten domain folders, each listing book chapters (by book) and articles
     const ul = $('books'); ul.textContent = '';
     const dv = domView(), here = book.sample ? null : dv.where.get(book.plainOf || book.id);
@@ -1093,8 +1166,8 @@
   }
   async function sortRest() { // Google sorts what the words left in Not sorted
     if (sorting) return;
-    const dv = domView(), none = dv.domains.find(d => d.id === '');
-    const list = none ? [].concat(...none.groups.map(g => g.items)).filter(x => x.how !== 'hand' && x.how !== 'gemini') : [];
+    const dv = domView(), none = dv.domains.find(d => d.id === ''), onlyArts = libMode === 'articles';
+    const list = none ? [].concat(...none.groups.map(g => g.items)).filter(x => x.how !== 'hand' && x.how !== 'gemini' && (!onlyArts || isArtBook(x.b))) : [];
     if (!list.length) return;
     sorting = true; renderBooks();
     let done = 0, placed = 0;
@@ -1102,9 +1175,9 @@
       dupeSay(`Asking Google about ${++done} of ${list.length}…`);
       const d = await askDomain(x.b);
       if (d == null) continue;
-      setDom(x.b.id, d, 'gemini'); if (d) { placed++; openDomains.add(d); justFiled.add(x.b.id); }
+      setDom(x.b.id, d, 'gemini'); if (d) { placed++; openDomains.add(d); openArtDom.add(d); justFiled.add(x.b.id); }
     }
-    sorting = false; saveDom(); saveDomOpen(); renderBooks();
+    sorting = false; saveDom(); saveDomOpen(); saveArtOpen(); renderBooks();
     dupeSay(placed ? `Google placed ${placed} of ${plural(list.length, 'file')}.` + (placed < list.length ? ' The rest stay under Not sorted; move them with their menus.' : '')
       : 'Google could not place these. Move each one with the menu on its row.');
   }
@@ -2449,6 +2522,7 @@
   const setMode = m => { libMode = m; ls.set('lectern.libView', m); renderBooks(); };
   $('viewBooks').onclick = () => setMode('books');
   $('viewDomains').onclick = () => setMode('domains');
+  $('viewArticles').onclick = () => setMode('articles');
   $('askGoogleBtn').onclick = sortRest;
   $('libraryDlg').addEventListener('close', () => { justFiled = new Set(); showFiled([]); });
   $('dupeBtn').onclick = findDupes;

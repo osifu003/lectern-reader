@@ -127,6 +127,16 @@ A domain chosen by hand or by Gemini is kept apart from the books (`lectern.doma
 Drive sync); the newest choice per item wins on every device, and removing a book removes its choice. Older app
 versions leave `domains.json` alone. Backup files include domain choices.
 
+## Articles view
+
+The Library has three views: Books, Articles and Domains. Journal articles (anything in the shared article library
+below, including summaries waiting for their PDF) are kept out of Books, which lists only books and book folders.
+Articles lists them on their own, in the same organ-system domains, showing only the domains that hold articles,
+newest paper first, each with its journal and year. Every article keeps its Edit menu (plain-language version,
+"Not a journal article", remove) and has a Move menu; a move is the same domain choice the Domains view and the atlas
+use. "Sort the … articles left with Google" in this view sorts only the articles under Not sorted. Domains still shows
+book chapters and articles together by subject.
+
 ## Journal article library (shared with the Ashclare Anatomy Atlas)
 
 Journal articles live in one library that Lectern and the Ashclare Anatomy Atlas both read and write. Both apps sign in
