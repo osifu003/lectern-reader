@@ -41,12 +41,13 @@
     if (dbp) return dbp;
     dbp = new Promise((res, rej) => {
       try {
-        const r = indexedDB.open('lectern', 3);
+        const r = indexedDB.open('lectern', 4);
         r.onupgradeneeded = () => {
           const d = r.result;
           if (!d.objectStoreNames.contains('books')) d.createObjectStore('books', { keyPath: 'id' });
           if (!d.objectStoreNames.contains('audio')) d.createObjectStore('audio', { keyPath: 'key' });
           if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' }); // article PDFs waiting to go to Drive
+          if (!d.objectStoreNames.contains('originals')) d.createObjectStore('originals', { keyPath: 'id' }); // each article's original PDF, kept on this device to show and save
         };
         r.onsuccess = () => res(r.result);
         r.onerror = () => rej(r.error);
@@ -319,6 +320,7 @@
       arts.items[a.id] = a; b.article = a.id; await saveBook(b); changed = true;
       const file = droppedPdf.get(b.id);
       if (file && !a.pdf) await idb('readwrite', st => st.put({ id: a.id, blob: file, name: file.name }), 'files');
+      if (file) await keepOriginal(a.id, file, file.name); // to show its pages and save it later
       if (file || b.forceArticle) queuePlain(b.id); // added here: write its plain-language version too
     }
     for (const id of droppedPdf.keys()) if (!books.some(b => b.id === id)) droppedPdf.delete(id);
@@ -342,6 +344,7 @@
     }
     artHad = new Set(userBooks().filter(b => b.article && arts.items[b.article] && !arts.items[b.article].gone).map(b => b.article));
     ls.set('lectern.artHad', [...artHad]);
+    for (const id of [...origHave]) if (!arts.items[id] || arts.items[id].gone) await forgetOriginal(id); // removed in either app
     if (changed) { saveArts(); ls.set('lectern.domains', dom); header(); renderBooks(); syncSoon(); }
     upgradeSummaries(); lookUp(); runPlain();
   }
@@ -354,6 +357,7 @@
       fetching.add(a.id);
       try {
         const blob = await drv.readBlob(lastPdfs[a.id]);
+        await keepOriginal(a.id, blob, a.pdf.name);
         const got = await parsePdf(new File([blob], a.pdf.name || 'article.pdf', { type: 'application/pdf' }), a.title || b.title, 'Article from your library · ');
         if (got && got.chapters && got.chapters.length) {
           Object.assign(b, { chapters: got.chapters, src: got.src, summary: false });
@@ -391,6 +395,158 @@
     }
     await reconcileArticles(); renderBooks(); syncSoon();
   }
+
+  /* ---------- the original paper: its real pages, and its PDF to save ---------- */
+  // An article whose PDF was dropped in, or reached Drive from the atlas or another device, can be shown as its real pages
+  // in place of the read-aloud text, and saved as the original PDF. Not for plain-language versions, which have no PDF.
+  // The PDF is kept on this device (the originals store) once it has been dropped here or fetched from Drive once.
+  const origHave = new Set(); // article ids whose original is kept on this device
+  let pageMode = false, pageDoc = null, pageDocFor = '', pageZoom = 1, pageObs = null, pageBusy = null;
+  const ZOOMS = [1, 1.5, 2, 3];
+  idb('readonly', st => st.getAllKeys(), 'originals').then(k => { for (const id of k || []) origHave.add(id); origBar(); });
+  async function keepOriginal(id, blob, name) {
+    if (!id || !blob) return;
+    await idb('readwrite', st => st.put({ id, blob, name: name || 'article.pdf' }), 'originals');
+    origHave.add(id);
+  }
+  async function forgetOriginal(id) { origHave.delete(id); await idb('readwrite', st => st.delete(id), 'originals'); }
+  const origArt = b => b && !b.sample && !isPlainBook(b) ? artOf(b) : null;
+  function hasOriginal(b) {
+    const a = origArt(b);
+    return !!(a && !a.gone && (origHave.has(a.id) || droppedPdf.has(b.id) || a.pdf));
+  }
+  // The original PDF as { blob, name }, from this device or else from Drive; null with a reason when it can't be had now.
+  async function originalFile(b) {
+    const a = origArt(b);
+    if (!a) return { why: 'This item has no original paper.' };
+    const kept = await idb('readonly', st => st.get(a.id), 'originals');
+    if (kept && kept.blob) return kept;
+    const f = droppedPdf.get(b.id);
+    if (f) { await keepOriginal(a.id, f, f.name); return { blob: f, name: f.name }; }
+    const waiting = await idb('readonly', st => st.get(a.id), 'files');
+    if (waiting && waiting.blob) { await keepOriginal(a.id, waiting.blob, waiting.name); return waiting; }
+    if (!a.pdf) return { why: 'The original PDF isn’t on this device. Drop the PDF in to add it.' };
+    if (!drv || !tokenOk()) return { why: 'The original is in your Google Drive. Reconnect to Google in Settings, then try again.' };
+    if (!lastPdfs[a.id]) return { why: 'The original hasn’t synced to this device yet. Tap Sync now in the Library, then try again.' };
+    const blob = await drv.readBlob(lastPdfs[a.id]);
+    await keepOriginal(a.id, blob, a.pdf.name);
+    return { blob, name: a.pdf.name };
+  }
+  function pdfFileName(b, name) {
+    if (name && /\.pdf$/i.test(name) && !/^article\.pdf$/i.test(name)) return name;
+    const t = String(((origArt(b) || {}).title) || b.title || 'article').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+    return (t || 'article') + '.pdf';
+  }
+  async function downloadOriginal(b, btn) {
+    const say = t => { if (btn && btn.id !== 'origDl') status(t); else $('origMsg').textContent = t; };
+    say('Getting the original…');
+    let f;
+    try { f = await originalFile(b); } catch { f = { why: 'Couldn’t fetch the original from Drive. Check your connection and try again.' }; }
+    if (!f || !f.blob) { say(f && f.why || 'The original isn’t available.'); return; }
+    const url = URL.createObjectURL(f.blob.type === 'application/pdf' ? f.blob : new Blob([f.blob], { type: 'application/pdf' }));
+    const link = document.createElement('a'); link.href = url; link.download = pdfFileName(b, f.name); link.rel = 'noopener';
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    say('');
+    origBar();
+  }
+  // The bar over the reader: Text or Original pages, zoom, and Download original. Shown only for an original article.
+  function origBar() {
+    const show = hasOriginal(book);
+    $('origBar').hidden = !show;
+    if (!show && pageMode) showPages(false);
+  }
+  function showPages(on) {
+    pageMode = !!on;
+    $('viewText').setAttribute('aria-pressed', String(!pageMode));
+    $('viewPages').setAttribute('aria-pressed', String(pageMode));
+    reader.hidden = pageMode; document.querySelector('.endnav').hidden = pageMode;
+    $('pagesView').hidden = !pageMode; $('origZoom').hidden = !pageMode;
+    if (!pageMode) {
+      $('origMsg').textContent = '';
+      if (activeEl) { const r = activeEl.getBoundingClientRect(), v = stage.getBoundingClientRect(); stage.scrollTo({ top: stage.scrollTop + r.top - v.top - v.height * 0.3, behavior: 'auto' }); }
+      return;
+    }
+    pageBusy = (pageBusy || Promise.resolve()).then(openPages, openPages);
+  }
+  async function openPages() {
+    if (!pageMode) return;
+    const b = book, box = $('pagesView'), msg = $('origMsg');
+    if (pageDocFor !== b.id) {
+      if (pageDoc) { try { pageDoc.destroy(); } catch {} }
+      pageDoc = null; pageDocFor = ''; box.textContent = '';
+      if (pageObs) pageObs.disconnect();
+      msg.textContent = 'Opening the original…';
+      let f;
+      try { f = await originalFile(b); } catch { f = { why: 'Couldn’t fetch the original from Drive. Check your connection and try again.' }; }
+      if (book !== b || !pageMode) return;
+      if (!f || !f.blob) { msg.textContent = f && f.why || 'The original isn’t available.'; showPages(false); msg.textContent = f && f.why || ''; return; }
+      try {
+        await loadScript(PDFJS);
+        pdfjsLib.GlobalWorkerOptions.workerSrc = PDFWK;
+        pageDoc = await pdfjsLib.getDocument({ data: new Uint8Array(await f.blob.arrayBuffer()), isEvalSupported: false }).promise;
+      } catch { msg.textContent = 'This PDF couldn’t be opened as pages.'; showPages(false); msg.textContent = 'This PDF couldn’t be opened as pages.'; return; }
+      if (book !== b || !pageMode) return;
+      pageDocFor = b.id;
+      const first = (await pageDoc.getPage(1)).getViewport({ scale: 1 });
+      const frag = document.createDocumentFragment();
+      for (let n = 1; n <= pageDoc.numPages; n++) {
+        const d = document.createElement('div'); d.className = 'pg'; d.dataset.n = n;
+        d.style.aspectRatio = `${first.width} / ${first.height}`;
+        d.setAttribute('role', 'img'); d.setAttribute('aria-label', `Page ${n} of ${pageDoc.numPages}`);
+        frag.appendChild(d);
+      }
+      box.appendChild(frag);
+      pageObs = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) drawPage(e.target); }, { root: stage, rootMargin: '800px 0px' });
+      msg.textContent = '';
+    }
+    box.style.setProperty('--z', pageZoom);
+    for (const d of box.children) { pageObs.unobserve(d); pageObs.observe(d); }
+    pagesJump();
+  }
+  async function drawPage(d) {
+    if (!pageDoc || d.dataset.z === String(pageZoom) || d.dataset.busy) return;
+    const doc = pageDoc, z = pageZoom; d.dataset.busy = '1';
+    try {
+      const page = await doc.getPage(+d.dataset.n);
+      const v1 = page.getViewport({ scale: 1 });
+      d.style.aspectRatio = `${v1.width} / ${v1.height}`;
+      const cssW = d.clientWidth || 600, dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let scale = cssW / v1.width * dpr;
+      const most = 12e6; // phones refuse very large canvases
+      if (v1.width * v1.height * scale * scale > most) scale = Math.sqrt(most / (v1.width * v1.height));
+      const vp = page.getViewport({ scale });
+      const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      if (doc !== pageDoc || z !== pageZoom) return;
+      d.textContent = ''; d.appendChild(c); d.dataset.z = String(z);
+      page.cleanup();
+    } catch { /* leaves the blank page; it is tried again when it scrolls back into view */ }
+    finally { delete d.dataset.busy; if (pageDoc && d.dataset.z !== String(pageZoom) && d.isConnected) { pageObs.unobserve(d); pageObs.observe(d); } }
+  }
+  // Show the page where the chapter being read starts: "Pages 11–20" starts on page 11.
+  function pagesJump() {
+    if (!pageMode || !pageDoc || pageDocFor !== book.id) return;
+    const ch = book.chapters[ci] || {};
+    const m = /^Pages?\s+(\d+)/.exec(ch.title || '');
+    const n = ch.page || (m ? +m[1] : 0);
+    const d = n > 1 && $('pagesView').children[n - 1];
+    stage.scrollTo({ top: d ? stage.scrollTop + d.getBoundingClientRect().top - stage.getBoundingClientRect().top - 12 : 0, behavior: 'auto' });
+  }
+  function zoomPages(step) {
+    const i = Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(pageZoom) + step));
+    if (ZOOMS[i] === pageZoom) return;
+    const box = $('pagesView'), st = stage.scrollTop, h = box.scrollHeight || 1;
+    pageZoom = ZOOMS[i]; box.style.setProperty('--z', pageZoom);
+    $('zoomOut').disabled = i === 0; $('zoomIn').disabled = i === ZOOMS.length - 1;
+    stage.scrollTop = st * (box.scrollHeight / h); // keeps roughly the same page in view
+    if (pageObs) for (const d of box.children) { pageObs.unobserve(d); pageObs.observe(d); }
+  }
+  $('viewText').onclick = () => { if (pageMode) showPages(false); };
+  $('viewPages').onclick = () => { if (!pageMode) showPages(true); };
+  $('zoomOut').onclick = () => zoomPages(-1);
+  $('zoomIn').onclick = () => zoomPages(1);
+  $('origDl').onclick = () => downloadOriginal(book, $('origDl'));
 
   /* ---------- plain-language versions of journal articles ---------- */
   // Each article added here also gets a copy in everyday words, written by Gemini with the saved Google key. It keeps every
@@ -594,14 +750,14 @@
         for (let k = 0; k < parts; k++) {
           const a = m.page + k * 30, b = Math.min(end, a + 29);
           const paras = paragraphs(a, b);
-          if (paras.length) chapters.push({ title: parts > 1 ? `${m.title} (part ${k + 1} of ${parts})` : m.title, paras });
+          if (paras.length) chapters.push({ title: parts > 1 ? `${m.title} (part ${k + 1} of ${parts})` : m.title, paras, page: a });
         }
       });
     } else {
       for (let start = 1; start <= pdf.numPages; start += 10) {
         const end = Math.min(pdf.numPages, start + 9);
         const paras = paragraphs(start, end);
-        if (paras.length) chapters.push({ title: span(start, end), paras });
+        if (paras.length) chapters.push({ title: span(start, end), paras, page: start });
       }
     }
     const chars = chapters.reduce((a, c) => a + c.paras.join('').length, 0);
@@ -820,6 +976,7 @@
   }
   function openBook(id, at) {
     stop(); models = new Map(); chunkCache = new Map();
+    if (pageMode) showPages(false);
     book = books.find(b => b.id === id) || books[0];
     const p = at || positions[book.id] || { c: 0, s: 0 };
     ci = Math.min(Math.max(0, p.c || 0), book.chapters.length - 1);
@@ -852,6 +1009,7 @@
       }
       if (isPlainBook(book)) { const ow = placeOf(orig.id); $('bookTitle').textContent = (ow ? ow.item.label : orig.title) + ' (plain language)'; }
     } else book.chapters.forEach((c, i) => opt(sel, book.id + ':' + i, c.title));
+    origBar();
   }
   function neighbour(step) { // the chapter before or after this one in its book folder
     const w = placeOf(book.id);
@@ -893,6 +1051,7 @@
     si = Math.min(Math.max(0, startAt || 0), Math.max(0, sents.length - 1));
     stage.scrollTop = 0;
     activate(si, si > 0);
+    if (pageMode) pagesJump();
   }
   // Draws a sentence: skipped text stays on the page, dimmed; superscripts and subscripts are raised and lowered.
   // With out, each spoken word gets its own span for the highlight; at is its place in what is spoken.
@@ -933,7 +1092,7 @@
     si = i; activeEl = s.el;
     s.el.classList.add('on'); s.el.parentNode.classList.add('live');
     if (settings.word) paint(s.el, s, words);
-    if (scroll !== false && settings.scroll) {
+    if (scroll !== false && settings.scroll && !pageMode) { // the original's pages are showing: the text is hidden, so leave the scroll alone
       const r = s.el.getBoundingClientRect(), v = stage.getBoundingClientRect();
       if (r.top < v.top + v.height * 0.15 || r.bottom > v.top + v.height * 0.7) {
         stage.scrollTo({ top: stage.scrollTop + r.top - v.top - v.height * 0.3 });
@@ -1214,6 +1373,7 @@
       art.appendChild(mk('span', 'art-note', b.summary ? 'A summary from your article library. Add the PDF in Lectern or the atlas to read the whole paper. Removing it here removes it from the atlas too.'
         : 'In your article library, so it is in the atlas too. Removing it here removes it there.'));
       const href = Art.link(a); if (href) art.appendChild(artLink(href));
+      if (hasOriginal(b)) { const dl = mk('button', 'btn quiet', 'Download original'); dl.type = 'button'; dl.title = 'Saves the paper’s PDF'; dl.onclick = e => { e.stopPropagation(); downloadOriginal(b, dl); }; art.appendChild(dl); }
       if (!b.summary) { const no = mk('button', 'btn quiet', 'Not a journal article'); no.type = 'button'; no.title = 'Keeps it in Lectern and takes it out of the atlas'; no.onclick = () => setArticle(b, false); art.appendChild(no); }
     } else if (/\.pdf$/i.test((b.src && b.src.file) || '')) {
       const yes = mk('button', 'btn', 'Add to article library'); yes.type = 'button'; yes.title = 'Shares it with the atlas';

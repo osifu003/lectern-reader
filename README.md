@@ -180,6 +180,18 @@ are written once a key is saved; a lost connection or a busy Google pauses the q
 
 A typical 8 to 10 page paper is cut into about 5 or 6 requests of about 1,400 words each.
 
+### The original paper
+
+An article whose PDF is in Lectern (dropped in here, or reached Drive from the atlas or another device) shows a bar over
+the reader with Text | Original pages, and Download original. Original pages shows the PDF's real pages, figures and
+tables as printed, drawn with pdf.js a few pages at a time, with − and + to zoom; it opens at the page where the chapter
+being read starts, and narration keeps playing the text. Download original saves the PDF. Edit on the article has
+Download original too. Neither is offered on plain-language versions, which have no PDF.
+
+The PDF is kept on the device (IndexedDB store `originals`) once it has been dropped in or fetched from Drive once, so
+it opens offline after that. On another device it is fetched from Drive the first time, which needs the Google sign-in
+to be current. Removing the article in either app removes the kept copy.
+
 ### Looking up evidence
 
 The OpenEvidence button at the top, and the link under "Add a book" in the Library, open OpenEvidence
