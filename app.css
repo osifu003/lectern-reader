@@ -68,6 +68,16 @@ select, input[type="text"], textarea { border: 1px solid var(--line); background
 .reader .w.on { background: var(--word); color: var(--word-fg); border-radius: 3px; box-shadow: 0 0 0 2px var(--word); }
 .reader.focus p:not(.live) { opacity: .38; }
 .endnav { display: flex; justify-content: space-between; gap: 10px; max-width: var(--read-width); margin: 24px auto 0; }
+/* the original paper: Text or Original pages, zoom, Download original */
+.origbar { position: sticky; top: -28px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: var(--read-width); margin: -28px auto 18px; padding: 10px 0; background: var(--bg, var(--page)); }
+.origbar[hidden], .origzoom[hidden], .pages[hidden], .reader[hidden], .endnav[hidden] { display: none; }
+.origzoom { display: inline-flex; gap: 4px; }
+.origzoom .btn { min-width: 36px; }
+.origmsg { font-size: 13px; color: var(--muted); flex-basis: 100%; }
+.origmsg:empty { display: none; }
+.pages { --z: 1; overflow-x: auto; display: flex; flex-direction: column; gap: 14px; padding-bottom: 4px; }
+.pages .pg { flex: none; margin-inline: auto; width: calc(min(100%, 880px) * var(--z)); max-width: none; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.18); border-radius: 2px; }
+.pages .pg canvas { display: block; width: 100%; height: 100%; }
 
 /* player deck */
 .deck { border-top: 1px solid var(--line); background: var(--page); padding-block: 10px 12px; display: grid; gap: 8px; }

@@ -26,6 +26,19 @@
   <div class="syncbar gutter" id="syncBar" hidden><span>Sync with your other devices is paused.</span><button class="btn" id="syncBarBtn" type="button">Reconnect</button></div>
 
   <main class="stage gutter" id="stage">
+    <div class="origbar" id="origBar" hidden>
+      <div class="seg" role="group" aria-label="How to show this paper">
+        <button class="seg-b" id="viewText" type="button" aria-pressed="true">Text</button>
+        <button class="seg-b" id="viewPages" type="button" aria-pressed="false">Original pages</button>
+      </div>
+      <span class="origzoom" id="origZoom" hidden>
+        <button class="btn" id="zoomOut" type="button" aria-label="Smaller pages" disabled>−</button>
+        <button class="btn" id="zoomIn" type="button" aria-label="Larger pages">+</button>
+      </span>
+      <button class="btn" id="origDl" type="button" title="Saves the paper’s PDF">Download original</button>
+      <span class="origmsg" id="origMsg" role="status"></span>
+    </div>
+    <div class="pages" id="pagesView" hidden></div>
     <article class="reader" id="reader" aria-live="off"></article>
     <div class="endnav">
       <button class="btn" id="prevCh" type="button">← Previous chapter</button>
