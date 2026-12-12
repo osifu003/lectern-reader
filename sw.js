@@ -1,5 +1,5 @@
 // Keeps the app itself available offline. Books and saved audio live in the browser's own storage, not here.
-const CACHE = 'lectern-v19';
+const CACHE = 'lectern-v20';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'sync.js', 'align.js', 'skip.js', 'shelf.js', 'domains.js', 'articles.js', 'atlas-seed.js', 'library-seed.js', 'plain.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'vendor/jszip.min.js', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js'];
 

@@ -198,12 +198,19 @@ test('papers added on his ask come in once, from Lectern, filed by slot, ready t
   assert.deepStrictEqual(A.addFromAtlas(items, A.librarySeedItems(lib), null), [], 'only once');
   for (const p of lib) {
     const x = add[p.id];
-    assert.ok(x && x.from === 'lectern' && x.domain === 'venous' && x.abstract.length > 200 && x.pmid && x.doi, p.id);
+    assert.ok(x && x.from === 'lectern' && x.domain && x.abstract.length > 200 && x.pmid && x.doi, p.id);
+    if (p.slot) assert.strictEqual(x.domain, A.SLOT_DOMAIN[p.slot], p.id + ' is filed by its slot');
+    else assert.strictEqual(x.domain, p.domain, p.id + ' is filed in the folder it names');
+    if ((p.tags || []).includes('guideline')) assert.ok(/^Summary of the abstract/.test(x.abstract) && /^https:\/\//.test(p.verifiedAt), p.id + ' says its abstract is a summary');
     assert.strictEqual(x.id, 'a' + x.pmid, 'the id is the PMID, so it is never reused');
     assert.ok(!Object.values(A.seedItems(seed)).some(s => s.pmid === x.pmid || (s.doi && s.doi.toLowerCase() === x.doi.toLowerCase())), p.id + ' is not already an atlas paper');
   }
   assert.ok(/8-year follow-up is also in your library/.test(add.a9459643.design) && /2-year results are also in your library/.test(add.a16009794.design), 'the two PREPIC reports point to each other');
   assert.strictEqual(A.findSame(items, { doi: '10.1161/CIRCULATIONAHA.115.016468' }).id, 'a26169756', 'his PDF finds it by DOI');
+  const ids = lib.map(p => p.id);
+  assert.strictEqual(new Set(ids).size, ids.length, 'no paper twice');
+  assert.strictEqual(add.a27184363.domain, 'biliary', 'a guideline with no slot goes in the folder it names');
+  assert.strictEqual(add.a42223385.domain, 'gu', 'a guideline with a slot goes by its slot');
   items.a26169756 = { id: 'a26169756', t: Date.now(), gone: true };
   assert.deepStrictEqual(A.addFromAtlas(items, A.librarySeedItems(lib), null), [], 'removed stays removed');
   const b = A.summaryBook(add.a26169756);

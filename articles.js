@@ -164,7 +164,7 @@
     if (!a) return null;
     const slot = a.slot === 'unsorted' ? '' : a.slot;
     a.slot = slot; a.st = slot ? t : 0;
-    a.domain = SLOT_DOMAIN[slot] || ''; a.dt = a.domain ? t : 0;
+    a.domain = SLOT_DOMAIN[slot] || (DOMAIN_IDS.has(p.domain) ? p.domain : ''); a.dt = a.domain ? t : 0; // a paper with no atlas slot (a guideline) names its folder
     return a;
   }
   // The atlas's built-in papers (evidence-seed.json's papers), as articles, all dated SEED_T.
