@@ -6,6 +6,7 @@
   const S = window.LecternSkip; // skip.js: what is left out of narration
   const Shelf = window.LecternShelf; // shelf.js: book folders and chapter order
   const Dom = window.LecternDomains; // domains.js: domain folders by organ system
+  const Topics = window.LecternTopics; // topics.js: the topic index across the IR book series' volumes
   const Art = window.LecternArticles; // articles.js: the journal article library shared with Ashclare Anatomy Atlas
   const Plain = window.LecternPlain; // plain.js: the plain-language version of each journal article
 
@@ -115,6 +116,8 @@
   }
   function textToBlocks(text) {
     text = text.replace(/\r\n?/g, '\n');
+    // A Markdown heading is its own block even when no blank line separates it from the text around it.
+    if (/\n\s*\n/.test(text)) text = text.replace(/([^\n])\n(#{1,6}[ \t]+\S[^\n]*)/g, '$1\n\n$2').replace(/^(#{1,6}[ \t]+\S[^\n]*)\n(?=[^\n#])/gm, '$1\n\n');
     const chunks = /\n\s*\n/.test(text) ? text.split(/\n\s*\n+/) : text.split('\n');
     return chunks.map(c => ({ t: clean(c.replace(/^#{1,6}\s+/, '')), h: /^#{1,3}\s+\S/.test(c.trim()) }));
   }
@@ -1149,10 +1152,159 @@
     const ul = $('books'); ul.textContent = '';
     const v = shelfView(), here = v.where.get(book.plainOf || book.id); // a plain version counts as its original
     domWhere = domView(v).where;
-    const list = v.shelves.filter(sh => !isArtShelf(sh)).concat([{ id: SAMPLE.id, title: SAMPLE.title, single: true, sample: true, items: [{ b: SAMPLE, label: SAMPLE.title }] }]);
-    if (editing && !list.some(x => x.id === editing)) editing = '';
-    for (const sh of list) ul.appendChild(shelfEl(sh, sh.sample ? book.id === SAMPLE.id : !!here && here.shelf.id === sh.id, v));
+    const sample = { id: SAMPLE.id, title: SAMPLE.title, single: true, sample: true, items: [{ b: SAMPLE, label: SAMPLE.title }] };
+    const mine = v.shelves.filter(sh => !isArtShelf(sh)), series = mine.filter(sh => seriesVol(sh)), rest = mine.filter(sh => !seriesVol(sh));
+    if (editing && !mine.some(x => x.id === editing) && !v.shelves.some(x => isArtShelf(x) && x.id === editing)) editing = '';
+    const isCur = sh => sh.sample ? book.id === SAMPLE.id : !!here && here.shelf.id === sh.id;
+    // Three kinds at the top: every journal article and trial in one folder, the IR book series in one folder
+    // (its topic index, then its volumes), and every other book in a folder of its own.
+    const ad = articleDomains(v);
+    if (ad.domains.length) ul.appendChild(articlesGroupEl(ad, v));
+    if (series.length) {
+      series.sort((a, b) => Topics.volumeOrder(seriesVol(a)) - Topics.volumeOrder(seriesVol(b)) || (a.single ? 1 : 0) - (b.single ? 1 : 0)
+        || String(a.title).localeCompare(String(b.title), undefined, { numeric: true }));
+      ul.appendChild(seriesGroupEl(series, v, isCur));
+    }
+    for (const sh of rest.concat([sample])) ul.appendChild(shelfEl(sh, isCur(sh), v));
   }
+  // A folder that holds other folders: the journal articles, or the IR book series.
+  function groupEl(id, title, meta, cls, isCur, fill) {
+    const li = mk('li', 'shelf folder group ' + cls + (isCur ? ' cur' : ''));
+    const open = openShelves.has(id);
+    li.classList.toggle('open', open);
+    const head = mk('div', 'shelf-head');
+    const tog = mk('button', 'shelf-toggle'); tog.type = 'button'; tog.setAttribute('aria-expanded', open ? 'true' : 'false');
+    const ico = mk('span', 'shelf-ico'); ico.setAttribute('aria-hidden', 'true'); ico.innerHTML = FOLDER;
+    const txt = mk('span', 'shelf-txt');
+    txt.append(mk('span', 'st', title), mk('span', 'sm', meta));
+    const caret = mk('span', 'caret'); caret.setAttribute('aria-hidden', 'true');
+    caret.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    tog.append(ico, txt, caret);
+    tog.onclick = () => { if (openShelves.has(id)) openShelves.delete(id); else openShelves.add(id); saveOpen(); renderBooks(); };
+    head.appendChild(tog); li.appendChild(head);
+    if (open) { const list = mk('ul', 'books group-list'); fill(list); li.appendChild(list); }
+    return li;
+  }
+  function articlesGroupEl(ad, v) {
+    const shelves = new Map(v.shelves.filter(isArtShelf).map(sh => [sh.items[0].b.id, sh]));
+    const curId = book.plainOf || book.id, n = ad.domains.reduce((k, d) => k + d.items.length, 0);
+    const open = openShelves.has('g:articles') || [...shelves.values()].some(sh => sh.id === editing);
+    if (open) openShelves.add('g:articles');
+    return groupEl('g:articles', 'Journal articles and trials', plural(n, 'article') + ' · trials, studies and guidelines, by organ system', 'group-articles',
+      ad.domains.some(d => d.items.some(x => x.b.id === curId)), list => {
+        for (const d of ad.domains) list.appendChild(artDomainEl(d, d.items.map(x => shelves.get(x.b.id)).filter(Boolean), d.items.some(x => x.b.id === curId), v));
+      });
+  }
+  // Which volume of the IR book series a book folder (or a lone chapter) is, or '' if it isn't one.
+  function seriesVol(sh) {
+    if (!sh || sh.sample) return '';
+    const vol = Topics.volumeOf(sh.title) || Topics.volumeOf(sh.key);
+    if (vol) return vol;
+    const vols = new Set(sh.items.map(x => Topics.volumeOf(Shelf.detect(x.b, S.bare).book)));
+    return vols.size === 1 && !vols.has('') ? [...vols][0] : '';
+  }
+  function seriesIndex(series) { // the series chapters in the library, by volume and chapter number
+    const entries = [];
+    for (const sh of series) {
+      const vol = seriesVol(sh);
+      for (const x of sh.items) entries.push({ vol, n: x.n != null ? x.n : Shelf.detect(x.b, S.bare).n, b: x.b });
+    }
+    return Topics.index(entries);
+  }
+  function seriesGroupEl(series, v, isCur) {
+    const vols = new Set(series.map(seriesVol)), chapters = series.reduce((k, sh) => k + sh.items.length, 0);
+    const open = openShelves.has('g:series') || series.some(sh => sh.id === editing);
+    if (open) openShelves.add('g:series');
+    return groupEl('g:series', 'IR book series', plural(vols.size, 'volume') + ' · ' + plural(chapters, 'chapter') + ' · topic index inside', 'group-series',
+      series.some(isCur), list => {
+        list.appendChild(topicsEl(seriesIndex(series)));
+        for (const sh of series) list.appendChild(shelfEl(sh, isCur(sh), v));
+      });
+  }
+  // The topic index: each topic opens to every part of the series that covers it, across the volumes.
+  let topicFind = '';
+  function topicsEl(idx) {
+    const li = mk('li', 'shelf folder topics');
+    const open = openShelves.has('g:topics');
+    li.classList.toggle('open', open);
+    const head = mk('div', 'shelf-head');
+    const tog = mk('button', 'shelf-toggle'); tog.type = 'button'; tog.setAttribute('aria-expanded', open ? 'true' : 'false');
+    const ico = mk('span', 'shelf-ico'); ico.setAttribute('aria-hidden', 'true');
+    ico.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    const txt = mk('span', 'shelf-txt');
+    txt.append(mk('span', 'st', 'Topics'), mk('span', 'sm', plural(Topics.TOPICS.length, 'topic') + ' · every volume’s sections on one subject, in one list'));
+    const caret = mk('span', 'caret'); caret.setAttribute('aria-hidden', 'true');
+    caret.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    tog.append(ico, txt, caret);
+    tog.onclick = () => { if (openShelves.has('g:topics')) openShelves.delete('g:topics'); else openShelves.add('g:topics'); saveOpen(); renderBooks(); };
+    head.appendChild(tog); li.appendChild(head);
+    if (!open) return li;
+    const body = mk('div', 'topic-body');
+    const find = mk('input', 'topic-find'); find.type = 'search'; find.placeholder = 'Find a topic, e.g. G-tube'; find.value = topicFind;
+    find.setAttribute('aria-label', 'Find a topic');
+    const list = mk('ul', 'topic-list');
+    const doms = Dom.DOMAINS.map(d => ({ d, topics: Topics.TOPICS.filter(t => t.domain === d.id) })).filter(g => g.topics.length);
+    const els = [];
+    for (const g of doms) {
+      const label = mk('li', 'topic-dom dom-' + g.d.id, g.d.title);
+      list.appendChild(label);
+      for (const t of g.topics) { const el = topicEl(t, idx); list.appendChild(el); els.push({ t, el, label }); }
+    }
+    const none = mk('li', 'toc-empty', 'No topic matches. Try another word, such as TIPS, biopsy or filter.');
+    list.appendChild(none);
+    const filter = () => { // hides what doesn't match, in place, so typing keeps its place
+      topicFind = find.value;
+      const shown = new Set();
+      for (const x of els) { const ok = Topics.matches(x.t, topicFind); x.el.hidden = !ok; if (ok) shown.add(x.label); }
+      for (const x of els) x.label.hidden = !shown.has(x.label);
+      none.hidden = !!shown.size;
+    };
+    find.addEventListener('input', filter);
+    filter();
+    body.append(find, list);
+    li.appendChild(body);
+    return li;
+  }
+  function topicEl(t, idx) {
+    const id = 'topic:' + t.id, rows = Topics.rows(t, idx), have = rows.filter(r => r.have).length;
+    const vols = new Set(rows.map(r => r.vol)).size;
+    const li = mk('li', 'topic dom-' + t.domain + (rows.some(r => r.b && r.b.id === book.id && r.c === ci) ? ' cur' : ''));
+    const open = openShelves.has(id);
+    li.classList.toggle('open', open);
+    const tog = mk('button', 'topic-toggle'); tog.type = 'button'; tog.setAttribute('aria-expanded', open ? 'true' : 'false');
+    const caret = mk('span', 'caret'); caret.setAttribute('aria-hidden', 'true');
+    caret.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const txt = mk('span', 'shelf-txt');
+    txt.append(mk('span', 'st', t.title), mk('span', 'sm', plural(rows.length, 'part') + ' in ' + plural(vols, 'volume') + (have < rows.length ? ' · ' + (rows.length - have) + ' not in your library' : '')));
+    tog.append(caret, txt);
+    tog.onclick = () => { if (openShelves.has(id)) openShelves.delete(id); else openShelves.add(id); saveOpen(); renderBooks(); };
+    li.appendChild(tog);
+    if (open) li.appendChild(topicToc(rows));
+    return li;
+  }
+  function topicToc(rows) { // grouped by volume; each row opens its chapter at that section
+    const ol = mk('ol', 'toc topic-toc');
+    let vol = null;
+    for (const r of rows) {
+      if (r.vol !== vol) { vol = r.vol; ol.appendChild(mk('li', 'toc-group', r.volTitle)); }
+      const title = r.whole ? 'Whole chapter' + (r.b ? ': ' + bookTitleOf(r) : '') : r.heading;
+      const cur = !!r.b && r.b.id === book.id && (r.whole ? false : r.c === ci);
+      const note = !r.have ? 'Not in your library' : cur ? 'Reading' : !r.found ? 'Opens the chapter' : '';
+      const row = tocRow('Ch ' + r.n, title, cur, () => openTopicRow(r), note);
+      if (!r.have) { row.classList.add('missing'); row.querySelector('button').disabled = true; }
+      ol.appendChild(row);
+    }
+    return ol;
+  }
+  function openTopicRow(r) { // the chapter, at the section; or at the heading itself where it was read as text
+    openBook(r.b.id, { c: r.c || 0, s: 0 });
+    if (r.exact || book.id !== r.b.id) return;
+    const words = Topics.hnorm(r.heading).replace(/^\d+\s+/, '').split(' ').slice(0, 4).join(' '), m = model(ci);
+    let i = m.findIndex(x => x.p === r.p && Topics.hnorm(x.text).includes(words));
+    if (i < 0) i = m.findIndex(x => x.p >= r.p);
+    if (i > 0) renderChapter(i);
+  }
+  const bookTitleOf = r => { const p = Shelf.parseName(r.b.title || ''); return p.title || r.b.title || ''; };
   function shelfMeta(sh) {
     if (!sh.single) {
       if (!sh.items.length) return 'No chapters yet';
