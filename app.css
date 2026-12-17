@@ -139,7 +139,7 @@ dialog.sheet::backdrop { background: var(--shade); }
 .shelf .sm { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .caret { flex: none; width: 18px; height: 18px; color: var(--muted); transition: transform .15s; }
 .caret svg { width: 18px; height: 18px; display: block; }
-.shelf.open .caret { transform: rotate(90deg); }
+.shelf.open > .shelf-head .caret { transform: rotate(90deg); }
 .shelf-head .edit { padding: 6px 8px; font-size: 13px; }
 .shelf-head .edit:hover { color: var(--accent); }
 .toc { list-style: none; margin: 0; padding: 4px 8px 10px; border-top: 1px solid var(--line); display: grid; }
@@ -265,3 +265,35 @@ a.btn { text-decoration: none; color: inherit; display: inline-block; }
 .art-list .shelf-ico { display: none; }
 .art-list .shelf-toggle { padding-left: 10px; gap: 8px; }
 .art-list .shelf .st { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; font-size: 15px; }
+
+/* Top-level folders in Books: journal articles and trials, the IR book series (topics and volumes), then other books */
+.group > .shelf-head .st { font-size: 17px; }
+.group-list { list-style: none; margin: 0; padding: 2px 8px 10px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; border-top: 1px solid var(--line); }
+.group-list > li.shelf { border-left: 2px solid color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.group-list > li.shelf:first-child { margin-top: 8px; }
+.group-list .art-domain .shelf-ico, .group-list .topics .shelf-ico { width: 30px; height: 30px; }
+.topics > .shelf-head .shelf-ico { color: var(--accent); }
+.topic-body { border-top: 1px solid var(--line); padding: 8px 8px 10px; display: grid; gap: 6px; }
+.topic-find { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg, var(--page)); color: inherit; }
+.topic-find:focus { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 0; }
+.topic-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.topic-dom { padding: 10px 4px 2px; font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: color-mix(in srgb, var(--dc, var(--accent)) 70%, var(--muted)); }
+.topic-dom:first-child { padding-top: 2px; }
+.topic { border-radius: 9px; }
+.topic.open { background: color-mix(in srgb, var(--dc, var(--accent)) 6%, transparent); }
+.topic-toggle { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; background: none; border: 0; padding: 7px 6px; border-radius: 8px; cursor: pointer; color: inherit; }
+.topic-toggle:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.topic .topic-toggle .caret { transform: none; } .topic-toggle .caret { flex: none; width: 16px; height: 16px; color: var(--muted); transition: transform .15s; }
+.topic-toggle .caret svg { width: 16px; height: 16px; display: block; }
+.topic.open .topic-toggle .caret { transform: rotate(90deg); }
+.topic .st { font-family: var(--book); font-size: 15px; font-weight: 600; line-height: 1.3; }
+.topic.cur .st { color: var(--accent); }
+.topic .sm { font-size: 12px; color: var(--muted); }
+.topic-toc { border-top: 0; padding: 0 4px 8px 22px; }
+.topic-toc .toc-group { display: block; padding: 8px 6px 2px; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.topic-toc .toc-group:first-child { padding-top: 2px; }
+.topic-toc .tn { min-width: 4.2ch; font-size: 12px; }
+.topic-toc .tt { font-size: 14.5px; }
+.topic-toc li.missing .toc-row { cursor: default; opacity: .55; }
+.topic-toc li.missing .toc-row:hover { background: none; }
+.topic-toc li.missing .tm { color: var(--muted); }

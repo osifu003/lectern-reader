@@ -127,10 +127,35 @@ A domain chosen by hand or by Gemini is kept apart from the books (`lectern.doma
 Drive sync); the newest choice per item wins on every device, and removing a book removes its choice. Older app
 versions leave `domains.json` alone. Backup files include domain choices.
 
+## Top-level folders and the topic index
+
+Books opens on three kinds of folder:
+
+1. **Journal articles and trials**: every journal article, trial and guideline, in its organ-system domain.
+2. **IR book series**: the procedure-first series, with a Topics folder first and then its six volumes in order
+   (Practice, Mechanics, Imaging and Anatomy, Periprocedural, Physiology, Evidence and Judgment). A chapter counts as
+   part of the series when its book name is one of the six volumes.
+3. Every other book, in a folder of its own, as before.
+
+Topics (`topics.js`) gathers one subject from all six volumes. Open a topic, such as "Gastrostomy, GJ and feeding
+tubes", and it lists every part of the series that covers it, grouped by volume: whole chapters ("Whole chapter") and
+single sections ("8. Enteral tubes: gastrostomy, jejunostomy and cecostomy", Mechanics of IR chapter 7). Tap a row and
+the chapter opens at that section. A section can sit under several topics. The box at the top finds a topic by its
+name, a common short form (G-tube, PEG, TACE, IVC filter) or a word in its sections' headings. A part whose chapter
+isn't in this browser's library shows as "Not in your library".
+
+The 67 topics follow the ten domains. They are built from the chapters' own "## N. Title" headings by
+`tools/build_topics.py`, which checks every reference against the chapter files (`python3 tools/build_topics.py
+<folder of volume folders>`). The index matches sections by their titles, so it works on chapters that are already
+in the library, on every device, and nothing new is stored or synced. When a heading in a chapter file had no blank
+line above it, earlier versions read it as part of the paragraph above; the index still finds it there and opens at
+that sentence, and files added from now on make every heading a section of its own.
+
 ## Articles view
 
 The Library has three views: Books, Articles and Domains. Journal articles (anything in the shared article library
-below, including summaries waiting for their PDF) are kept out of Books, which lists only books and book folders.
+below, including summaries waiting for their PDF) sit together in Books under one folder, Journal articles and trials,
+which opens to the same organ-system domains as the Articles view.
 Articles lists them on their own, in the same organ-system domains, showing only the domains that hold articles,
 newest paper first, each with its journal and year. Every article keeps its Edit menu (plain-language version,
 "Not a journal article", remove) and has a Move menu; a move is the same domain choice the Domains view and the atlas
@@ -246,6 +271,7 @@ Tests: `node --test tests/*.test.js`
 - `skip.js`: Skip text (what is left out of narration, and sentence splitting); `tests/skip.test.js` covers it.
 - `shelf.js`: book folders (which book a chapter belongs to, its number, the order); `tests/shelf.test.js` covers it.
 - `domains.js`: domain folders (the ten domains, the series table, sorting by words, the Domains view); `tests/domains.test.js` covers it.
+- `topics.js`: the topic index for the IR book series (built by `tools/build_topics.py`); `tests/topics.test.js` covers it.
 - `sw.js`, `manifest.webmanifest`, `icons/`: offline support and installation.
 - `vendor/`: pdf.js 3.11.174 and JSZip 3.10.1, used to open PDF, EPUB and Word files.
 
